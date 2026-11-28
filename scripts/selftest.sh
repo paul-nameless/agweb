@@ -440,7 +440,7 @@ check "Page" -w loc highlight '#b'
 check '^1$' -w loc --raw eval "document.querySelectorAll('div[style*=\"2147483647\"]').length"
 check "Page" -w loc highlight --hide
 check '^0$' -w loc --raw eval "document.querySelectorAll('div[style*=\"2147483647\"]').length"
-fails "did you mean tab-list" -w loc tabs
+fails "unknown command 'tabs'; run agweb help" -w loc tabs
 "$agweb" -w loc close >/dev/null 2>&1
 }
 lanes="$lanes loc"
@@ -815,7 +815,7 @@ check "Safari/" -w tabs3 eval navigator.userAgent
 check '() => 1' -w tabs3 eval '() => () => 1'
 check '42' -w tabs3 eval '40 + 2 // trailing comment'
 fails "unknown command" -w tabs3 frobnicate
-fails "did you mean --submit" -w tabs3 fill '#q' x --sumbit
+fails "unknown option --sumbit" -w tabs3 fill '#q' x --sumbit
 check "Page" -w tabs3 eval "() => { q.value = ''; q.focus() }"
 check "Page" -w tabs3 type --instant -- '--x "q"'
 check '"--x \\"q\\""' -w tabs3 eval 'q.value'
@@ -839,7 +839,7 @@ check "agweb $version is the latest" update --check
 release 99.0.0
 check "agweb 99.0.0 is out (you have $version): http://127.0.0.1:$port/" update --check
 check "install it with: agweb update" update --check
-fails "did you mean update" upgrade
+fails "unknown command 'upgrade'" upgrade
 check "Title: agweb test" -w cho open "$u"
 check 'button "Press me"' -w cho snapshot
 fails "no file chooser opened" -w cho upload e2 /etc/hosts

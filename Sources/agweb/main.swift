@@ -202,7 +202,7 @@ while let arg = input.popFirst() {
         }
     } else if arg.hasPrefix("--"), let name = arg.dropFirst(2).split(separator: "=", maxSplits: 1).first,
               name.first?.isLetter == true {
-        fail(Commands.unknownOption(String(name), known: flags.union(valued)))
+        fail(Commands.unknownOption(String(name)))
     } else {
         positional.append(arg)
     }

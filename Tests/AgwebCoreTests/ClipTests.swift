@@ -31,11 +31,6 @@ func clipRefusesAnythingElseAPagePosts(body: Any?) {
     #expect(Output.rawNotes(reply) == ["from https://a.test/, 3 s ago", "also text/html (13 B)"])
 }
 
-@Test func pasteHasNoVerbOfItsOwn() {
-    #expect(Commands.unknown("paste").contains("clipboard-set <text>, then agweb press Meta+v"))
-    #expect(Commands.unknown("clipboard-get").hasSuffix("did you mean clipboard?"))
-}
-
 @Test func clipNeedsATypeWebKitWritesAndAReasonableSize() {
     #expect(Clip(items: [.init(type: "image/jpeg", value: "AA", binary: true)], source: "p").isSupported == false)
     #expect(Clip(items: [.init(type: "image/jpeg", value: "AA", binary: true), .init(type: "text/plain", value: "x")], source: "p").isSupported)

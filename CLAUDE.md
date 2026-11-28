@@ -11,7 +11,7 @@ Agent actions never activate the app, raise or focus its window, or pop anything
 - `Sources/AgwebCore`: host-free code with unit tests.
   - `PageScripts.swift`: the injected JS.
   - `Output.swift`: reply shaping.
-  - `Commands.swift`: the command list and did-you-mean.
+  - `Commands.swift`: the command list; an unknown command or option points to help, with no guesses.
   - `Motion.swift`: the human pointer and typing rhythm.
   - `FilterList.swift`: filter lists to WebKit content rules.
   - `Passkey.swift`: WebAuthn encoding and the public suffix check.
