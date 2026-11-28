@@ -68,7 +68,8 @@ struct SettingsPage: View {
     }
 
     let model: BrowserModel
-    @State private var section = Section.general
+    /// The model's, so `agweb:settings/<section>` can pick it.
+    private var section: Section { Section.allCases.first { $0.rawValue.lowercased() == model.settingsSection } ?? .general }
     @State private var query = ""
     @State private var cli = ""
     @State private var skill: [String] = []
@@ -121,6 +122,8 @@ struct SettingsPage: View {
         .controlSize(zoom >= 1.4 ? .large : zoom < 0.9 ? .small : .regular)
         .background(Color(nsColor: .windowBackgroundColor))
         // Off first: AppKit may have taken the focus without SwiftUI knowing, leaving `searching` true.
+        // A section picked by its address shows, not a search left in the field.
+        .onChange(of: model.settingsSection) { query = "" }
         .onChange(of: model.settingsFind) { searching = false; DispatchQueue.main.async { searching = true } }
         .onAppear {
             cli = CLIInstaller.status
@@ -154,7 +157,7 @@ struct SettingsPage: View {
             .padding(.bottom, 10)
             ForEach(Section.allCases) { item in
                 let selected = item == section && query.isEmpty
-                Button { section = item; query = "" } label: {
+                Button { model.settingsSection = item.rawValue.lowercased(); query = "" } label: {
                     Label(item.rawValue, systemImage: item.symbol)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 10).padding(.vertical, 7)

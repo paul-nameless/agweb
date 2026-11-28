@@ -171,7 +171,7 @@ var positional: [String] = []
 var input = Array(CommandLine.arguments.dropFirst())[...]
 // --headed and --browser are accepted for playwright-cli habits; agweb is always headed WebKit.
 let flags: Set = ["js", "help", "instant", "headed", "full-page", "full-resolution", "submit", "raw", "json", "static", "clear", "hide", "diff",
-                  "httpOnly", "secure", "gone", "load", "single-page", "check", "all", "enabled", "version", "force", "global"]
+                  "httpOnly", "secure", "gone", "load", "single-page", "check", "all", "enabled", "version", "force", "global", "window"]
 let valued: Set = ["profile", "workspace", "max-idle", "filename", "size", "filter", "status", "body", "content-type",
                    "header", "domain", "path", "expires", "sameSite", "style", "description", "duration", "browser", "text", "url",
                    "timeout", "color-scheme", "device", "format", "download-dir", "secret-cmd", "secret-file", "max-results", "camera", "mic", "accuracy",

@@ -14,7 +14,7 @@ extension Browser {
     static let awakeAfterCommand = Double(ProcessInfo.processInfo.environment["AGWEB_AWAKE_SECONDS"] ?? "") ?? 30
 
     func needsVisible(_ tab: Tab) -> Bool {
-        if isDisplayed(tab), windowSeen { return true }
+        if isDisplayed(tab), windowSeen || windowShot { return true }
         let workspace = tab.workspace
         guard workspace.currentID == tab.id else { return false }
         // A drag or a held Shift spans commands; a page seeing hidden mid-drag cancels it.

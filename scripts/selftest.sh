@@ -1364,6 +1364,14 @@ check '"dashboard":true' list --json
 check '"state":"hidden"' list --json
 check "dashboard hidden" dashboard --hide
 check '"dashboard":false' list --json
+# The whole window, for debugging agweb (not in help): one pixel per point, as page screenshots.
+check "### Screenshot" screenshot --window --filename="$dir/window.png"
+[ "$(sips -g pixelWidth "$dir/window.png" 2>/dev/null | awk '/pixelWidth/ {print $2}')" -gt 400 ] || fail "screenshot --window wrote no picture"
+# The Settings tab by its address, as ⌘, opens it; then an agent's tab in front again, so agents' tabs show as before.
+check "Settings shown (appearance)" open agweb:settings/appearance
+check "Settings shown (general)" goto agweb:settings
+fails "no Settings section bogus" goto agweb:settings/bogus
+check "Page" -w beta show
 
 echo "== config: a workspace's, a profile's and the global values, the narrowest winning; the back/forward cache restores a page with its state, autoplay lets pages start sound; with the cache off, back onto a form's result doesn't send it again"
 b="http://127.0.0.1:$port"

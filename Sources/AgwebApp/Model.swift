@@ -34,10 +34,24 @@ final class BrowserModel {
         let after: Int?
     }
     var settingsPlace: SettingsPlace?
+    /// The section Settings show: general, appearance or passkeys.
+    var settingsSection = "general"
     /// ⌘F while Settings show: their search field takes the keyboard.
     var settingsFind = 0
 
-    func openSettings() {
+    static let settingsSections = ["general", "appearance", "passkeys"]
+
+    /// `agweb:settings` (general) or `agweb:settings/appearance`, typed or from `open`/`goto`; nil for any other
+    /// address. The section may be one that doesn't exist; callers check `settingsSections`.
+    static func settingsSection(_ address: String) -> String? {
+        let text = address.trimmingCharacters(in: .whitespaces).lowercased()
+        guard text == "agweb:settings" || text.hasPrefix("agweb:settings/") else { return nil }
+        return String(text.dropFirst("agweb:settings".count)).split(separator: "/").first.map(String.init) ?? "general"
+    }
+
+    /// ⌘, (nil: the section left last time) or an address's section.
+    func openSettings(section: String? = nil) {
+        if let section, Self.settingsSections.contains(section) { settingsSection = section }
         if !settingsTab {
             settingsPlace = displayedTab.map { SettingsPlace(workspace: $0.workspace.name, after: $0.workspace.tabs.last?.id) }
         }

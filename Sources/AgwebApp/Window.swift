@@ -1,5 +1,6 @@
 import AgwebCore
 import AppKit
+import ScreenCaptureKit
 import SwiftUI
 import WebKit
 
@@ -205,6 +206,21 @@ final class MainWindow: NSObject, NSWindowDelegate {
         model.openSettings()
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// The window as on screen, web pages and the sidebar's material included, at one pixel per point as page
+    /// screenshots are. ScreenCaptureKit's own-process content needs no screen recording permission.
+    func capture() async throws -> CGImage {
+        let content = try await SCShareableContent.currentProcess
+        guard let shown = content.windows.first(where: { $0.windowID == CGWindowID(window.windowNumber) }) else {
+            throw Failure("the window isn't on screen")
+        }
+        let config = SCStreamConfiguration()
+        config.width = Int(window.frame.width)
+        config.height = Int(window.frame.height)
+        config.ignoreShadowsSingleWindow = true
+        config.showsCursor = false
+        return try await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: shown), configuration: config)
     }
 
     /// The dashboard as PNG, drawn by AppKit, so it needs no screen recording permission.

@@ -35,6 +35,8 @@ final class Browser {
     /// The tab the person last saw in the window (Visibility.swift).
     weak var shownTab: Tab?
     let usageSampler = UsageSampler()
+    /// `screenshot --window` is taking the window: its displayed tab shows even while the window is covered.
+    var windowShot = false
 
     /// Tabs a person opens from the window, when no agent tab is displayed, live in this workspace.
     static let userWorkspace = "user"
@@ -467,6 +469,31 @@ final class Browser {
         }
 
         switch request.command {
+        case let command where ["open", "goto"].contains(command) && args.first.flatMap(BrowserModel.settingsSection) != nil:
+            // agweb:settings[/section]: the Settings tab, as ⌘, opens it, without activating the app.
+            let section = args.first.flatMap(BrowserModel.settingsSection) ?? "general"
+            guard BrowserModel.settingsSections.contains(section) else {
+                throw Failure("no Settings section \(section); there are \(BrowserModel.settingsSections.joined(separator: ", "))")
+            }
+            model.openSettings(section: section)
+            mainWindow.showQuietly()
+            return "Settings shown (\(model.settingsSection))"
+        case "screenshot" where options["window"] != nil:
+            // The whole window as the person sees it (sidebar, toolbar, Settings, the dashboard), for debugging agweb
+            // itself; not in help or the skill.
+            let path = try options["filename"] ?? { throw Failure("missing --filename") }()
+            guard MainWindow.isRendering(mainWindow.window) else { throw Failure(MainWindow.notRendering(mainWindow.window)) }
+            // A covered window's tab is hidden, which would leave the page blank: shown for the shot, a moment to draw.
+            windowShot = true
+            updateVisibility()
+            defer { windowShot = false; updateVisibility() }
+            try await Task.sleep(for: .milliseconds(300))
+            let image = try await withTimeout(10, "the window's picture") { try await self.mainWindow.capture() }
+            let jpeg = ["jpg", "jpeg"].contains(URL(fileURLWithPath: path).pathExtension.lowercased())
+            let data = try await Task.detached(priority: .userInitiated) { try Self.encode(image, jpeg: jpeg, dpi: 72) }.value
+            try FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: URL(fileURLWithPath: path))
+            return "### Screenshot\n\(path)"
         case "dashboard":
             model.dashboardOpen = options["hide"] == nil
             guard model.dashboardOpen else { return "dashboard hidden" }

@@ -111,6 +111,10 @@ extension MainWindow: NSToolbarDelegate, NSTextFieldDelegate, NSToolbarItemValid
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
+            if let section = BrowserModel.settingsSection(urlField.stringValue) {
+                model.openSettings(section: section)
+                return true
+            }
             guard let tab = model.displayedTab, let url = Address.typed(urlField.stringValue) else { return true }
             tab.markUsed()
             Task { _ = try? await tab.load(url) }
