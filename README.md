@@ -71,7 +71,7 @@ The click's reply already says what it did, so the agent needs no second snapsho
 
 ## Compared with playwright-cli
 
-Same commands where possible, so agents already know them; a Playwright name it lacks suggests its own (`scroll-to` → `scroll-into-view`). On top:
+Same commands where possible, so agents already know them. On top:
 
 - **Replies say what changed**: fetches started, lines added or removed, dialogs, popups, downloads, console errors. No snapshot after every step, so far fewer tokens.
 - **Refs last** while the element is on the page.

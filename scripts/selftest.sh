@@ -706,7 +706,7 @@ fails "must end in .mp4" -w drag video-start "$dir"
 fails "max-idle takes seconds" -w drag video-start "$dir/v.mp4" --max-idle=soon
 fails "must end in .mp4" -w drag video-start --filename="$dir/v.txt"
 fails "size is WIDTHxHEIGHT" -w drag video-start "$dir/v.mp4" --size=big
-fails "video-chapter is gone" -w drag video-chapter x
+fails "unknown command 'video-chapter'" -w drag video-chapter x
 check "recording drag" -w drag video-start "$dir/v.mp4"
 check "Page" -w drag hover '#al'
 check "Page" -w drag eval "async () => { for (const c of ['#fee', '#efe', '#eef']) { document.body.style.background = c; await new Promise(r => setTimeout(r, 150)) } }"
@@ -993,7 +993,7 @@ if [ "$macos" -ge 26 ]; then
 else skip "a copy from inside a frame and another site's read (not on macOS 15)"; fi
 check "holds" -w cb clipboard-set given
 check '^read given$' -w cb --raw eval "() => (r.textContent = '', rd.click(), new Promise(f => setTimeout(() => f(r.textContent), 300)))"
-fails "clipboard-set <text>, then agweb press Meta+v" -w cb paste
+fails "unknown command 'paste'" -w cb paste
 check "workspace cb closed" -w cb close
 }
 lanes="$lanes clip"

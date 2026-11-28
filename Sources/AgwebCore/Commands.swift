@@ -15,6 +15,6 @@ public enum Commands {
 
     /// An unknown option fails: dropped silently, `fill e3 x --sumbit` would report success and never submit.
     public static func unknownOption(_ name: String) -> String {
-        "unknown option --\(name). Text that starts with dashes goes after --: agweb type -- --\(name)"
+        "unknown option --\(name); run agweb help. Text that starts with dashes goes after --: agweb type -- --\(name)"
     }
 }
