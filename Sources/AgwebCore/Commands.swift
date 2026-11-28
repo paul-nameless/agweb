@@ -6,7 +6,7 @@ public enum Commands {
         "console", "requests", "request", "request-headers", "request-body", "response-headers", "response-body", "route",
         "route-list", "unroute", "media", "geolocation", "cookie-list", "cookie-get", "cookie-set", "cookie-delete", "cookie-clear", "clipboard", "clipboard-set", "state-save",
         "state-load", "dialog-accept", "dialog-dismiss", "ask", "tab-list", "tab-new", "tab-select", "tab-close", "show", "close",
-        "list", "close-all", "profile", "passkey", "adblock", "unload", "sound", "dashboard", "install-skill", "install-cli", "update", "quit", "version",
+        "list", "close-all", "profile", "passkey", "adblock", "unload", "sound", "settings", "dashboard", "install-skill", "install-cli", "update", "quit", "version",
     ]
 
     /// Names agents reach for that mean something agweb spells differently.
@@ -16,6 +16,7 @@ public enum Commands {
         "forward": "go-forward", "evaluate": "eval", "content": "markdown", "read": "markdown", "text": "markdown", "search": "find", "grep": "find", "triple-click": "click", "scroll": "mousewheel",
         "profiles": "profile", "upgrade": "update", "copy": "clipboard", "clipboard-get": "clipboard", "clipboard-read": "clipboard", "clipboard-write": "clipboard-set", "clipboard-copy": "clipboard-set", "scroll-to": "scroll-into-view", "scrollintoview": "scroll-into-view", "scroll-into-view-if-needed": "scroll-into-view",
         "geo": "geolocation", "location": "geolocation", "set-geolocation": "geolocation", "camera": "media", "webcam": "media", "mic": "media", "microphone": "media", "mute": "sound", "unmute": "sound", "audio": "sound", "discard": "unload", "keep-awake": "unload",
+        "setting": "settings", "config": "settings", "preferences": "settings", "autoplay": "settings", "bfcache": "settings", "back-forward-cache": "settings",
     ]
 
     public static func unknown(_ name: String) -> String {

@@ -13,7 +13,7 @@ unset AGWEB_PROFILE AGWEB_WORKSPACE
 export AGWEB_INSTANT=1 AGWEB_AWAKE_SECONDS=3 AGWEB_PASSKEY_SECONDS=2
 agweb=${AGWEB_CLI:-$PWD/../bin/agweb}
 cp testpage.html "$dir/index.html"
-cp frame.html frames.html side.html redirect.html later.html passkey.html "$dir/"
+cp frame.html frames.html side.html redirect.html later.html passkey.html play.html mic.html "$dir/"
 # The test build's bundle id (build.sh --test adds .test); the person's frame is checked under the id without it.
 test_domain=$(plutil -extract CFBundleIdentifier raw "$(dirname "$(realpath "$agweb")")/../Info.plist")
 domain=${test_domain%.test}
@@ -1112,6 +1112,30 @@ failures=$((failures + $?))
 }
 lanes="$lanes unload"
 
+lane_pages() {
+echo "== by default Back reloads the page and pages' sound waits for a click"
+b="http://127.0.0.1:$port"
+check "back-forward-cache off: Back and Forward reload" settings
+check "autoplay off: pages' video and sound wait for a click" settings
+check "URL: $b/play.html" -w pages open "$b/play.html"
+check '^blocked NotAllowedError$' -w pages --raw eval "() => new Promise(r => { const end = Date.now() + 3000, f = () => document.title != 'play' || Date.now() > end ? r(document.title) : setTimeout(f, 50); f() })"
+check "Page" -w pages click '#b'
+check "played" -w pages wait --text=played
+check "Page" -w pages eval "() => { window.kept = 1 }"
+check "Unload one" -w pages goto "$b/un1.html"
+check "URL: $b/play.html" -w pages go-back
+check '^undefined$' -w pages --raw eval "String(window.kept)"
+# A fake mic plays with autoplay off: its AudioContext starts after an await, past any click.
+/usr/bin/python3 -c 'import math, struct, wave, sys
+w = wave.open(sys.argv[1], "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+w.writeframes(b"".join(struct.pack("<h", int(12000 * math.sin(i / 5))) for i in range(32000))); w.close()' "$dir/tone.wav"
+check "mic: tone.wav" -w pages media --mic "$dir/tone.wav"
+check "URL: $b/mic.html" -w pages goto "$b/mic.html"
+check '^heard$' -w pages --raw eval "() => new Promise(r => { const end = Date.now() + 5000, f = () => document.title != 'mic' || Date.now() > end ? r(document.title) : setTimeout(f, 100); f() })"
+check "closed" -w pages close
+}
+lanes="$lanes pages"
+
 lane_shared() {
 echo "== profiles: fresh by default, shared when named alike"
 check '"who=alpha"' -w alpha eval "() => { document.cookie = 'who=alpha'; return document.cookie }"
@@ -1339,6 +1363,30 @@ check '"dashboard":true' list --json
 check '"state":"hidden"' list --json
 check "dashboard hidden" dashboard --hide
 check '"dashboard":false' list --json
+
+echo "== agweb settings: the back/forward cache restores a page with its state, autoplay lets pages start sound; with the cache off, back onto a form's result doesn't send it again"
+# Alone: the switches are every workspace's.
+b="http://127.0.0.1:$port"
+check "back-forward-cache on: WebKit keeps" settings back-forward-cache on
+check "autoplay on: pages start video and sound" settings autoplay on
+check "URL: $b/play.html" -w pset open "$b/play.html"
+check '^autoplayed$' -w pset --raw eval "() => new Promise(r => { const end = Date.now() + 3000, f = () => document.title != 'play' || Date.now() > end ? r(document.title) : setTimeout(f, 50); f() })"
+check "Page" -w pset eval "() => { window.kept = 1 }"
+check "Unload one" -w pset goto "$b/un1.html"
+check "URL: $b/play.html" -w pset go-back
+check '^1$' -w pset --raw eval "String(window.kept)"
+check "back-forward-cache off" settings back-forward-cache off
+check "autoplay off" settings autoplay off
+fails "no setting 'bogus'; there are back-forward-cache and autoplay" settings bogus
+fails "autoplay takes on or off, not maybe" settings autoplay maybe
+check "agweb settings:" help settings
+posts=$(cat "$dir/posts.log" 2>/dev/null | wc -l)
+check "Order" -w pset goto "$b/order.html"
+check "Posted" -w pset click '#go'
+check "Unload one" -w pset goto "$b/un1.html"
+check "did not send the form again: .*not kept for Back" -w pset go-back
+[ "$(cat "$dir/posts.log" | wc -l)" -eq $((posts + 1)) ] || fail "go-back sent the form again: $(cat "$dir/posts.log")"
+check "closed" -w pset close
 
 
 echo "== an unreadable proxy entry or file loads nothing, and nothing rewrites it"

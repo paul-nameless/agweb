@@ -35,6 +35,8 @@ final class Browser {
     /// The tab the person last saw in the window (Visibility.swift).
     weak var shownTab: Tab?
     let usageSampler = UsageSampler()
+    /// What open tabs were last given (PageSettings.swift).
+    var appliedPageSettings = (backForwardCache: PageSettings.backForwardCache, autoplay: PageSettings.autoplay)
 
     /// Tabs a person opens from the window, when no agent tab is displayed, live in this workspace.
     static let userWorkspace = "user"
@@ -68,6 +70,10 @@ final class Browser {
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.releaseSecureInput() }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.releaseSecureInput() } }
+        }
+        // Settings ▸ General ▸ Pages reaches open tabs at once.
+        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: Settings.store, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyPageSettings() }
         }
         model.onCloseTab = { [weak self] tab in self?.closeTab(tab) }
         model.onSound = { [weak self] tab, heard in
@@ -153,6 +159,7 @@ final class Browser {
     /// A popup becomes the agent's tab only when the agent's own command opened it; an ad or a timer-opened
     /// window must not redirect the agent's next commands.
     func addPopup(to workspace: Workspace, configuration: WKWebViewConfiguration, opener: Tab) -> Tab {
+        PageSettings.configure(configuration, autoplay: workspace.autoplays)
         let tab = makeTab(in: workspace, configuration: configuration, opener: opener)
         // A sign-in popup asking for a passkey by itself counts as its opener's: the same click or command opened it.
         (tab.passkeyInputAt, tab.agentUntil) = (opener.passkeyInputAt, opener.agentUntil)
@@ -359,7 +366,7 @@ final class Browser {
 
     /// Run late rather than give up, answering that they will: they end things (a workspace, a recording, the app) or don't use the workspace.
     static let runLate: Set = ["close", "close-all", "video-stop", "quit", "update", "list", "dashboard", "install-skill",
-                               "install-cli", "adblock", "unload", "sound", "profile"]
+                               "install-cli", "adblock", "unload", "sound", "profile", "settings"]
 
     /// A queued command's place: it runs when the one before ends, unless it gave up first (and why).
     private final class Turn {
@@ -554,6 +561,8 @@ final class Browser {
             return name == "unload"
                 ? (workspace.unloadOff ? "unload off: this workspace's tabs keep their pages however long they sit unused, and its current tab keeps running unseen while the window is open" : "unload on: a tab unused for a while is unloaded to free memory and reloads when used")
                 : (workspace.soundOn ? "sound on: this workspace's tabs are heard even while hidden" : "sound off: this workspace's tabs are muted while hidden")
+        case "settings":
+            return try settingsCommand(args)
         case "profile" where (args.first ?? "list") == "list":
             let names = Profiles.names
             if names.isEmpty { return "no named profiles; open a workspace with -p NAME to create one" }

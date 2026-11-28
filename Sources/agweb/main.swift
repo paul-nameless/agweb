@@ -126,6 +126,13 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
                                 slow to 1/s, then it freezes; a minimized, hidden or closed window pauses every page)
   sound [on|off]                on: this workspace's tabs are heard even while hidden or behind the dashboard (by
                                 default muted unless shown); a playing tab one can hear is never unloaded
+  settings [<name> [on|off]]    switches for every workspace's tabs, the same as Settings ▸ General ▸ Pages, open tabs
+                                included (autoplay from each page's next load); with no name, each one's value. They
+                                affect other agents' tabs too.
+                                back-forward-cache (off): Back and Forward reload the page; on keeps the pages a tab
+                                left in memory (often 100 MB or more each) and restores them instantly.
+                                autoplay (off): pages' video and sound wait for a click (agweb click counts); on lets
+                                pages start them by themselves. A workspace with media set always may
   install-cli [--check]         link /usr/local/bin/agweb to this app's CLI (also Help menu); --check says what is there
   install-skill [--check]       link the agent skill for Claude Code and Codex to this app's (also Help menu)
   update [--check]              install the latest release from GitHub and restart, every workspace reopening

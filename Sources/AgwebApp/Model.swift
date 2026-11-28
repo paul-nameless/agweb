@@ -110,7 +110,16 @@ final class Workspace: Identifiable {
     /// localStorage from `state-load` by origin, set when the origin next loads.
     @ObservationIgnored var pendingStorage: [String: [[String]]] = [:] { didSet { installScripts() } }
     /// `agweb media`: the "camera" and "mic" files getUserMedia answers with (FakeDevices), copies under the root.
-    @ObservationIgnored var media: [String: FakeDevices.Source] = [:] { didSet { if media.isEmpty != oldValue.isEmpty { installScripts() } } }
+    @ObservationIgnored var media: [String: FakeDevices.Source] = [:] {
+        didSet {
+            guard media.isEmpty != oldValue.isEmpty else { return }
+            installScripts()
+            for tab in tabs { PageSettings.apply(to: tab.webView.configuration.preferences, autoplay: autoplays) }
+        }
+    }
+    /// Pages may start media without a click: the setting, or a fake camera or mic, whose shim starts its AudioContext
+    /// and pages show its stream after an await, past any click (with autoplay off the mic was silent, the preview black).
+    var autoplays: Bool { PageSettings.autoplay || !media.isEmpty }
     /// `agweb geolocation`: the position navigator.geolocation answers with (FakeDevices).
     @ObservationIgnored var geolocation: Geolocation? { didSet { if (geolocation == nil) != (oldValue == nil) { installScripts() } } }
     /// Fake devices' ids are hashed with it: the same for a named profile, as Safari keeps them per site.
@@ -239,6 +248,8 @@ final class Workspace: Identifiable {
         // Only hidden tabs are affected (see Visibility.swift): after about 4 minutes hidden WebKit frees their memory
         // and suspends the process; any command wakes it in milliseconds.
         config.preferences.inactiveSchedulingPolicy = .suspend
+        // Back/forward cache and autoplay, per Settings (PageSettings.swift).
+        PageSettings.configure(config, autoplay: autoplays)
         // A page reading the clipboard (navigator.clipboard.read*) would pop up WebKit's Paste menu at the real
         // pointer; with requests off the read fails at once with NotAllowedError. Private feature flag.
         let setFeature = NSSelectorFromString("_setEnabled:forFeature:")
@@ -985,7 +996,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// unloaded the moment the person switches away, nor in a gap between two songs.
     @ObservationIgnored var seenClock = 0.0
     /// The page process was killed (Unload.swift) or crashed, so every page in its history is gone: a back or forward
-    /// onto a form's result would send the form again. A tab that never lost its process resubmits as before.
+    /// onto a form's result would send the form again. Without the back/forward cache that holds for every tab.
     @ObservationIgnored var lostPages = false
     /// An explicit reload (the agent's or the toolbar's) under way, up to its commit: it may send a form again, its
     /// redirects included.
@@ -1200,8 +1211,11 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
             return decisionHandler(.cancel)
         }
         if navigationAction.targetFrame?.isMainFrame == true {
-            if navigationAction.navigationType == .formResubmitted, lostPages, !resubmitAllowed {
-                events.append("agweb did not send the form again: that history entry is a form's result, gone since the tab was unloaded or crashed, so go-back stops there; goto the page you want (agweb history lists them), or fill and submit the form again")
+            // Back or forward onto a form's result whose page is gone would send the form again (an order placed twice):
+            // the tab lost its process, or WebKit keeps no pages for Back (PageSettings.swift).
+            if navigationAction.navigationType == .formResubmitted, lostPages || !PageSettings.backForwardCache, !resubmitAllowed {
+                let why = lostPages ? "gone since the tab was unloaded or crashed" : "not kept for Back (agweb settings back-forward-cache is off)"
+                events.append("agweb did not send the form again: that history entry is a form's result, \(why), so go-back stops there; goto the page you want (agweb history lists them), or fill and submit the form again")
                 return decisionHandler(.cancel)
             }
         }

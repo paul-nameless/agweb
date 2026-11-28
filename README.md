@@ -17,7 +17,7 @@ Idle tabs are suspended: on my Mac five open pages sit at 0% CPU, where Chrome's
 - **Many agents at once.** Each agent works in its own workspace with its own tabs, grouped by agent in the sidebar.
 - **Log in once.** A named profile (`-p work`) keeps its logins and is shared by every agent using it, at the same time.
 - **A proxy per profile.** SOCKS5, HTTP or HTTPS: `agweb profile set work proxy socks5://user:password@host:1080`.
-- **Light.** Idle tabs are throttled and then suspended, so open pages cost almost nothing once nobody uses them.
+- **Light.** Idle tabs are throttled and then suspended, so open pages cost almost nothing once nobody uses them. Pages a tab left aren't kept for Back, and videos don't play by themselves: one tab that went through four sites holds 49 MB instead of 445, and CNN's front page saves 165 MB. Both can be switched on in Settings or with `agweb settings`.
 - **Acts like a person.** Clicks and keys are native macOS events, and the pointer moves like a hand, so hover menus and drag-and-drop work.
 - **Made for agents.** Snapshots give each element a ref that lasts while it is on the page. `snapshot --diff` and `find` show only what matters, and every action reports what it changed.
 - **Light on context.** `markdown` reads a page without the base64 of inline images (a Google results page drops from 758 KB to 23 KB) and stops at 50 KB with a note saying where; a snapshot stops at 2000 lines.

@@ -1,0 +1,13 @@
+<!doctype html><title>play</title>
+<!-- selftest: autoplay. On load it tries to play a second of silence; the title says whether it could. Play tries on a click. -->
+<button id=b onclick="go()">Play</button><pre id=out></pre>
+<script>
+function wav() {
+  const n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer), s = (o, t) => [...t].forEach((c, i) => b[o + i] = c.charCodeAt(0));
+  s(0, 'RIFF'); v.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); s(36, 'data'); v.setUint32(40, n, true); b.fill(128, 44);
+  return URL.createObjectURL(new Blob([b], {type: 'audio/wav'}));
+}
+function go() { new Audio(wav()).play().then(() => out.textContent = 'played', e => out.textContent = e.name); }
+addEventListener('load', () => new Audio(wav()).play().then(() => document.title = 'autoplayed', e => document.title = 'blocked ' + e.name));
+</script>

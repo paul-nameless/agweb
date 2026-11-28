@@ -9,7 +9,8 @@ enum Settings {
     /// never changes or deletes the person's.
     static let store: UserDefaults = {
         let store = Agweb.isDefaultRoot ? .standard : UserDefaults(suiteName: Agweb.settingsSuite(root: Agweb.root))!
-        store.register(defaults: [showUsage: true, adBlock: true, passkeys: true, closeUnusedDays: 7, unloadIdleMinutes: 30])
+        store.register(defaults: [showUsage: true, adBlock: true, passkeys: true, closeUnusedDays: 7, unloadIdleMinutes: 30,
+                                  backForwardCache: false, autoplay: false])
         return store
     }()
     static let showUsage = "dashboardShowsUsage"
@@ -26,6 +27,10 @@ enum Settings {
     static let closeUnusedDays = "closeUnusedDays"
     /// Tabs unused this many minutes lose their page's memory and reload when used (Unload.swift); 0 never.
     static let unloadIdleMinutes = "unloadIdleMinutes"
+    /// Pages a tab left stay in memory for Back (PageSettings.swift); off by default.
+    static let backForwardCache = "backForwardCache"
+    /// Pages may start video and sound without a click (PageSettings.swift); off by default.
+    static let autoplay = "autoplayMedia"
 }
 
 /// The sidebar's and the dashboard's text; pages have their own zoom (⌘+, ⌘−).
@@ -128,6 +133,8 @@ struct PasskeySettings: View {
 struct GeneralSettings: View {
     @AppStorage(Settings.closeUnusedDays, store: Settings.store) private var closeUnused = 7
     @AppStorage(Settings.unloadIdleMinutes, store: Settings.store) private var unloadIdle = 30
+    @AppStorage(Settings.backForwardCache, store: Settings.store) private var backForwardCache = false
+    @AppStorage(Settings.autoplay, store: Settings.store) private var autoplay = false
     @State private var skill: [String] = []
     @State private var cli = ""
 
@@ -159,6 +166,12 @@ struct GeneralSettings: View {
                     Text("Never").tag(0)
                 }
                 Text("Frees the tab's memory; it reloads when used, losing typed text and scroll position. Sooner when the Mac is short on memory. Never the tab shown, nor one playing sound you can hear.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Pages") {
+                Toggle("Back/Forward cache", isOn: $backForwardCache)
+                Text("Instant Back, but 100 MB or more per page.").font(.caption).foregroundStyle(.secondary)
+                Toggle("Video autoplay", isOn: $autoplay)
+                Text("Off, video and sound wait for a click.").font(.caption).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

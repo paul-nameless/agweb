@@ -1,0 +1,19 @@
+<!doctype html><title>mic</title>
+<!-- selftest: the fake mic, read without a click (a page asks after an await). The title says how loud a 1.5 s recording is. -->
+<script>
+addEventListener('load', async () => {
+  const s = await navigator.mediaDevices.getUserMedia({audio: true}).catch((e) => { document.title = 'refused ' + e.name; });
+  if (!s) return;
+  const rec = new MediaRecorder(s), parts = [];
+  rec.ondataavailable = (e) => parts.push(e.data);
+  rec.onstop = async () => {
+    const data = await new Blob(parts).arrayBuffer();
+    try {
+      const d = (await new OfflineAudioContext(1, 16000, 16000).decodeAudioData(data)).getChannelData(0);
+      let sum = 0; for (const x of d) sum += x * x;
+      document.title = Math.sqrt(sum / d.length) > 0.05 ? 'heard' : 'silent';
+    } catch (e) { document.title = 'nothing recorded (' + data.byteLength + ' bytes)'; }
+  };
+  rec.start(); setTimeout(() => rec.stop(), 1500);
+});
+</script>
