@@ -15,13 +15,22 @@ final class MainWindow: NSObject, NSWindowDelegate {
     let container = NSView()
     lazy var findBar = FindBar(webView: { [weak self] in self?.model.displayedTab?.webView }, close: { [weak self] in self?.closeFind() })
     var findOpen = false
-    /// The address field's narrowest width; less while the find field shares the toolbar.
-    var urlMinWidth: NSLayoutConstraint?
     var findTabID: Int?
-    private lazy var dashboard = NSHostingView(rootView: DashboardView(model: model))
+    /// The tab whose address the field holds; another one shown ends an edit of it (Toolbar.swift).
+    var addressTabID: Int?
+    /// What the field was given for that tab: unchanged, the person typed nothing.
+    var addressGiven = ""
+    /// From the window's top edge, as the pages: no room kept for the see-through title bar.
+    private lazy var dashboard: NSHostingView<DashboardView> = {
+        let view = NSHostingView(rootView: DashboardView(model: model))
+        view.safeAreaRegions = []
+        return view
+    }()
     /// Made when Settings first open.
     private var settings: NSHostingView<SettingsPage>?
-    let dashboardButton = NSButton()
+    private let sidebarHost = NSHostingController(rootView: AnyView(EmptyView()))
+    /// Holds the address field: ⌘L and ⌘T show it again when ⌘S hid it.
+    private let sidebarItem: NSSplitViewItem
     /// Tab views in `container`.
     private var hosts = 0
     private let placeholder = NSTextField(labelWithString: "No tabs yet.\nAgents: agweb -w <task> open <url>    You: ⌘T")
@@ -39,11 +48,22 @@ final class MainWindow: NSObject, NSWindowDelegate {
         ])
 
         let split = NSSplitViewController()
-        let sidebar = NSSplitViewItem(sidebarWithViewController: NSHostingController(rootView: SidebarView(model: model)))
+        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarHost)
+        let sidebar = sidebarItem
         sidebar.minimumThickness = 200
         sidebar.maximumThickness = 380
         let content = NSViewController()
-        content.view = container
+        let area = NSView()
+        container.translatesAutoresizingMaskIntoConstraints = false
+        area.addSubview(container)
+        NSLayoutConstraint.activate([
+            // To the window's top edge: there is no toolbar, and the title bar's strip over the page is see-through.
+            container.topAnchor.constraint(equalTo: area.topAnchor),
+            container.bottomAnchor.constraint(equalTo: area.bottomAnchor),
+            container.leadingAnchor.constraint(equalTo: area.leadingAnchor),
+            container.trailingAnchor.constraint(equalTo: area.trailingAnchor),
+        ])
+        content.view = area
         split.addSplitViewItem(sidebar)
         split.addSplitViewItem(NSSplitViewItem(viewController: content))
 
@@ -53,6 +73,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window.contentViewController = split
         window.title = "Agweb"
         window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
         // Workspaces restore themselves; AppKit's own restore would also reopen a quit test instance's window.
         window.isRestorable = false
@@ -70,8 +91,33 @@ final class MainWindow: NSObject, NSWindowDelegate {
             }
         }
         window.delegate = self
-        installToolbar()
-        // After the toolbar so it can't shift the frame. Not `setFrameAutosaveName`: AppKit drops a frame saved on a
+        sidebarHost.rootView = AnyView(SidebarView(model: model, chrome: SidebarChrome(
+            model: model, field: urlField,
+            back: { [weak self] in self?.goBack(nil) }, forward: { [weak self] in self?.goForward(nil) },
+            reload: { [weak self] in self?.reloadPage(nil) })))
+        // The sidebar reaches the window's top edge, so back, forward, reload and new tab sit beside the window's buttons.
+        sidebarHost.safeAreaRegions = []
+        // Its width is the person's (or the split view's), never what its text would like: the usage line changes.
+        sidebarHost.sizingOptions = []
+        installChrome()
+        // A little wider than its minimum to start with; the person's drag sets it after.
+        split.splitView.setPosition(236, ofDividerAt: 0)
+        // Nothing takes the keyboard when the window first shows; AppKit would pick the address field.
+        window.initialFirstResponder = container
+        // ⌘F's field over the page's top right corner, above the tabs, the dashboard and Settings.
+        findBar.translatesAutoresizingMaskIntoConstraints = false
+        findBar.isHidden = true
+        area.addSubview(findBar)
+        NSLayoutConstraint.activate([
+            findBar.topAnchor.constraint(equalTo: container.topAnchor, constant: 8),
+            findBar.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+            findBar.widthAnchor.constraint(greaterThanOrEqualToConstant: 320),
+        ])
+        // Over the page, so a panel of its own; it had the toolbar's before.
+        findBar.wantsLayer = true
+        findBar.layer?.cornerRadius = 8
+        findBar.layer?.borderWidth = 1
+        // Not `setFrameAutosaveName`: AppKit drops a frame saved on a
         // secondary display whose visible height has since changed by a point, and recenters on the main one.
         if let saved = Settings.store.string(forKey: Self.frameKey).map(NSRectFromString),
            saved.width >= 400, NSScreen.screens.contains(where: { $0.visibleFrame.intersects(saved) }) {
@@ -140,7 +186,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     static let loginBar = NSUserInterfaceItemIdentifier("login")
 
-    /// A Basic or Digest login for a 401 page, floating just below the toolbar; it never takes focus.
+    /// A Basic or Digest login for a 401 page, floating at the top of the page; it never takes focus.
     func showLogin(on webView: WKWebView, site: String, realm: String, refused: String?, submit: @escaping (String, String) -> Void) {
         guard let host = webView.superview else { return }
         hideLogin(on: webView)
@@ -158,7 +204,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     static let keyBar = NSUserInterfaceItemIdentifier("security-key")
 
-    /// A security key ceremony's bar, floating just below the toolbar: what to do with the key, its PIN, Cancel. It never
+    /// A security key ceremony's bar, floating at the top of the page: what to do with the key, its PIN, Cancel. It never
     /// takes focus by itself. Shown again at each step, since its size changes.
     func showKey(on webView: WKWebView, _ ceremony: KeyCeremony) {
         guard let host = webView.superview else { return }
@@ -177,7 +223,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// Over every tab; the tabs underneath are hidden while it shows.
     func showDashboard(_ open: Bool) {
-        dashboardButton.state = open ? .on : .off
         // Removed, not hidden: a hidden NSHostingView still takes clicks, passing the page mouse-downs but no
         // mouse-ups, which leaves WebKit holding the button until a restart.
         guard open else { return dashboard.removeFromSuperview() }
@@ -192,6 +237,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     func showSettings(_ open: Bool) {
         guard open else { settings?.removeFromSuperview(); return }
         let settings = settings ?? NSHostingView(rootView: SettingsPage(model: model))
+        settings.safeAreaRegions = []
         self.settings = settings
         guard settings.superview == nil else { return }
         settings.frame = container.bounds
@@ -256,10 +302,16 @@ final class MainWindow: NSObject, NSWindowDelegate {
         if responder === webView { window.makeFirstResponder(webView) }
     }
 
-    /// The toolbar band a full-size content view lays over the top of the content area; WebKit insets pages below it.
-    var topInset: CGFloat { max(0, container.convert(container.bounds, to: nil).maxY - window.contentLayoutRect.maxY) }
+    /// The band WebKit insets pages below: under a full-size content view, the title bar's, but only while the title
+    /// bar isn't see-through (PageClientImplMac). Agweb's is, so pages start at the window's top edge: none.
+    var topInset: CGFloat { Self.topInset(of: window, container) }
 
-    /// A web view `size` points across and that tall below the toolbar band, pinned to the top left; nil fills the
+    static func topInset(of window: NSWindow, _ view: NSView) -> CGFloat {
+        guard !window.titlebarAppearsTransparent else { return 0 }
+        return max(0, view.convert(view.bounds, to: nil).maxY - window.contentLayoutRect.maxY)
+    }
+
+    /// A web view `size` points across and that tall below any inset band (topInset), pinned to the top left; nil fills the
     /// content area again. Larger than the window is clipped on screen, not in snapshots.
     /// `centered`: in the middle of the window's width (an emulated phone), else at the top left.
     func setSize(_ webView: WKWebView, _ size: CGSize?, centered: Bool = false) {
@@ -270,15 +322,22 @@ final class MainWindow: NSObject, NSWindowDelegate {
             return
         }
         webView.autoresizingMask = centered ? [.minXMargin, .maxXMargin, .minYMargin] : [.maxXMargin, .minYMargin]
-        // Below the toolbar, not under it: a narrow page behind the toolbar's glass showed as a strip of its colour.
         let x = centered ? max(0, ((host.bounds.width - size.width) / 2).rounded()) : 0
         webView.frame = NSRect(x: x, y: host.bounds.height - topInset - size.height, width: size.width, height: size.height)
     }
 
-    /// The dashboard hides the address item and shows it again a moment after it closes, so the field may join the
-    /// window late (⌘T in the dashboard); tries for about half a second.
+    /// The field may not be in the window yet (the sidebar just shown); tries for about half a second.
     func focusAddress(tries: Int = 15) {
+        if sidebarItem.isCollapsed { sidebarItem.isCollapsed = false }
         window.layoutIfNeeded()
+        // The tab shown now (a new tab's empty address), not the one before: once editing, the field isn't updated,
+        // so an edit begun for another tab (⌘T while typing) is dropped first.
+        if urlField.currentEditor() != nil, addressTabID != model.displayedTabID { abortAddressEdit() }
+        if urlField.currentEditor() == nil {
+            urlField.stringValue = shownAddress
+            addressGiven = urlField.stringValue
+        }
+        addressTabID = model.displayedTabID
         if urlField.window === window, !urlField.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(urlField) {
             urlField.selectText(nil)
         } else if tries > 0 {
@@ -291,7 +350,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         return false
     }
 
-    // MARK: Menu and toolbar actions, all on the displayed tab
+    // MARK: Menu and sidebar actions, all on the displayed tab
 
     @objc func newTab(_ sender: Any?) { model.onNewTab?(nil) }
 
@@ -335,7 +394,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     }
 
     @objc func openLocation(_ sender: Any?) {
-        if model.displayedTab == nil { model.onNewTab?(nil) } else { model.uncover(); focusAddress() }
+        if model.displayedTab == nil && !model.settingsShown { model.onNewTab?(nil) } else { model.uncover(); focusAddress() }
     }
 
     /// Every tab in sidebar order, across workspaces, wrapping at either end.
@@ -358,7 +417,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         model.display(tabs[index])
     }
 
-    // The person's, from the toolbar, the menu or a side button: use, like a click in the page.
+    // The person's, from the sidebar, the menu or a side button: use, like a click in the page.
     @objc func goBack(_ sender: Any?) { model.displayedTab?.markUsed(); model.displayedTab?.webView.goBack() }
     @objc func goForward(_ sender: Any?) { model.displayedTab?.markUsed(); model.displayedTab?.webView.goForward() }
     @objc func reloadPage(_ sender: Any?) {
@@ -376,6 +435,24 @@ final class MainWindow: NSObject, NSWindowDelegate {
     @objc func actualSize(_ sender: Any?) { zoom { _ in 1 } }
 
     private func zoom(_ next: (CGFloat) -> CGFloat?) {
+        // The dashboard zooms like a page: ⌘+ bigger tiles, one column fewer; ⌘− smaller, one more (1 to 6); ⌘0 as
+        // many as fit.
+        if model.dashboardOpen {
+            var columns = Settings.store.integer(forKey: Settings.columns)
+            // Automatic: the count the grid shows now (tiles at least 260 wide, 16 apart, 16 from the edges).
+            let fitting = max(1, Int((container.bounds.width - 16) / 276))
+            if columns == 0 { columns = fitting }
+            switch next(1) {
+            case let zoom? where zoom > 1: columns = max(1, min(6, columns - 1))
+            // Up to 6, as Settings offers; Automatic already showing that many stays.
+            case let zoom? where zoom < 1:
+                if columns >= 6 && Settings.store.integer(forKey: Settings.columns) == 0 { return }
+                columns = min(6, columns + 1)
+            default: columns = 0
+            }
+            Settings.store.set(columns, forKey: Settings.columns)
+            return
+        }
         // The Settings tab zooms its own text, kept for next time.
         if model.settingsShown {
             let now = CGFloat(Settings.store.double(forKey: Settings.settingsZoom))
@@ -389,9 +466,28 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
 struct SidebarView: View {
     let model: BrowserModel
+    let chrome: SidebarChrome
     @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
 
     var body: some View {
+        // From the window's top edge: back, forward, reload and new tab beside its buttons, the address, the tabs, the usage.
+        VStack(spacing: 0) {
+            chrome
+            if let label = Agweb.label {
+                Label("Test: \(label)", systemImage: "flask").font(.caption.bold()).foregroundStyle(.orange)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 4)
+                    .help("A separate instance keeping everything in \(Agweb.root.path)")
+            }
+            tabs
+            // CPU and memory of every agweb process, always: the dashboard's total, which used to show only there.
+            UsageTotal(model: model)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.horizontal, 6).padding(.vertical, 8)
+        }
+        .ignoresSafeArea(.container, edges: .top)
+    }
+
+    private var tabs: some View {
         // Nothing is selected while the dashboard shows, so clicking even the displayed tab goes back to it. A tap
         // gesture on the rows for that would stop List selecting them.
         List(selection: Binding(get: { model.dashboardOpen ? nil : model.displayedTabID },
@@ -425,13 +521,6 @@ struct SidebarView: View {
         .environment(\.sidebarRowSize, textSize.sidebarRows)
         // Rows only as tall as their text: the sidebar's default left the selection tall and the list sparse.
         .environment(\.defaultMinListRowHeight, 18)
-        .safeAreaInset(edge: .top) {
-            if let label = Agweb.label {
-                Label("Test: \(label)", systemImage: "flask").font(.caption.bold()).foregroundStyle(.orange)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 4)
-                    .help("A separate instance keeping everything in \(Agweb.root.path)")
-            }
-        }
     }
 
     private var settingsRow: some View {
@@ -444,12 +533,17 @@ struct SidebarView: View {
 private struct WorkspaceHeader: View {
     let workspace: Workspace
     let model: BrowserModel
+    @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
 
     var body: some View {
+        // Two points over the sidebar's own header size (11), following the Settings text size.
         HStack(spacing: 6) {
-            Text(workspace.name)
+            Text(workspace.name).font(.system(size: 13 * textSize.scale, weight: .semibold))
+                // Brighter than the sidebar's own header grey, which was hard to read.
+                .foregroundStyle(Color.primary.opacity(0.72))
             if let profile = workspace.profile {
                 Label(profile, systemImage: "person.crop.circle").labelStyle(.titleAndIcon).foregroundStyle(.tertiary)
+                    .font(.system(size: 12 * textSize.scale))
                     .help("Profile \(profile): logins shared by every workspace using it")
             }
             Spacer()
@@ -461,19 +555,17 @@ private struct WorkspaceHeader: View {
     }
 }
 
-/// The Settings tab's row: a tab like the others, with a gear for an icon.
+/// The Settings tab's row: a tab like the others.
 private struct SettingsTabRow: View {
     let close: () -> Void
     @State private var hovering = false
+    @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
 
     var body: some View {
         HStack(spacing: 6) {
-            Label("Settings", systemImage: "gearshape")
+            Text("Settings").lineLimit(1).foregroundStyle(.primary)
             Spacer(minLength: 0)
-            Button(action: close) { Image(systemName: "xmark").font(.caption2) }
-                .buttonStyle(.borderless)
-                .opacity(hovering ? 1 : 0)
-                .help("Close tab")
+            ZStack { if hovering { CloseButton(scale: textSize.scale, action: close) } }.frame(width: 14 * textSize.scale)
         }
         .onHover { hovering = $0 }
     }
@@ -487,22 +579,27 @@ private struct TabRow: View {
     let working: Bool
     let close: () -> Void
     @State private var hovering = false
+    @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
 
     var body: some View {
         HStack(spacing: 6) {
-            // The tab the agent's next command goes to reads in the normal color; its other tabs are dimmed.
+            // Every tab in the normal color; the green dot shows an agent working, the tooltip which tab it drives.
             Text(tab.title.isEmpty ? (tab.url.isEmpty ? "New tab" : tab.url) : tab.title)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .foregroundStyle(driven ? .primary : .secondary)
+                .foregroundStyle(.primary)
                 .help(driven && agent ? "The tab this workspace's agent drives" : "")
             Spacer(minLength: 0)
-            MutedIcon(tab: tab).font(.caption2)
             ActivityDot(tab: tab, working: working)
-            Button(action: close) { Image(systemName: "xmark").font(.caption2) }
-                .buttonStyle(.borderless)
-                .opacity(hovering ? 1 : 0)
-                .help("Close tab")
+            // One place on the right: the muted icon, or × while the pointer is over the row.
+            ZStack {
+                if hovering {
+                    CloseButton(scale: textSize.scale, action: close)
+                } else {
+                    MutedIcon(tab: tab).font(.system(size: 10 * textSize.scale))
+                }
+            }
+            .frame(width: 14 * textSize.scale)
         }
         .onHover { hovering = $0 }
     }
@@ -515,6 +612,18 @@ struct SoundButton: View {
 
     var body: some View {
         Button(tab.isMuted ? "Unmute Tab" : "Mute Tab") { model.onSound?(tab, tab.isMuted) }
+    }
+}
+
+/// A tab row's ×, shown while the pointer is over the row.
+private struct CloseButton: View {
+    /// The Settings text size.
+    let scale: CGFloat
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) { Image(systemName: "xmark").font(.system(size: 10 * scale)) }
+            .buttonStyle(.borderless)
+            .help("Close tab")
     }
 }
 
@@ -646,7 +755,7 @@ final class AgentWindow: NSWindow {
 
     /// While an agent's key or mouse press holds the keyboard (Browser.withKeyboard), another tab's page may not take
     /// it (WebKit asks for a page's focus() or a press into a field): WebKit would reset the agent's rich-editor caret
-    /// mid-word. The person's own clicks and keys, and the toolbar's fields, always get it.
+    /// mid-word. The person's own clicks and keys, and the sidebar's fields, always get it.
     var keyboardHolder: NSResponder?
     private var personEvents = 0
 
@@ -667,8 +776,8 @@ final class AgentWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            // From the frame view, whose coordinates are the window's: it has the toolbar over the page, so a click on
-            // the address field is not one on the page.
+            // From the frame view, whose coordinates are the window's: it has the title bar over the page, so a click
+            // on the window's buttons is not one on the page.
             if let frame = contentView?.superview, let view = frame.hitTest(event.locationInWindow) { notePerson(view, event) }
         case .keyDown:
             if !NativeInput.isSent(event), NSApp.isActive, let view = firstResponder as? NSView { notePerson(view, event) }

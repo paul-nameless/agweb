@@ -10,7 +10,8 @@ enum Settings {
     /// never changes or deletes the person's.
     static let store: UserDefaults = {
         let store = Agweb.isDefaultRoot ? .standard : UserDefaults(suiteName: Agweb.settingsSuite(root: Agweb.root))!
-        store.register(defaults: [showUsage: true, passkeys: true, settingsZoom: 1.0])
+        store.register(defaults: [showUsage: true, passkeys: true, settingsZoom: 1.0, "sidebarBack": true, "sidebarForward": true,
+                                  "sidebarReload": true, "sidebarNewTab": true])
         return store
     }()
     static let showUsage = "dashboardShowsUsage"
@@ -24,6 +25,7 @@ enum Settings {
     static let securityKeyAll = "agwebSecurityKeyAll"
     /// The Settings tab's text size, ⌘+ and ⌘− there.
     static let settingsZoom = "settingsZoom"
+    // The sidebar's top row shows back, forward, reload and new tab unless switched off ("sidebarBack" and so on).
 
     /// A global setting (Config, in settings.json), as the window's controls change it.
     @MainActor static func binding<T>(_ name: String, _ read: @escaping (Config.Value?) -> T, _ write: @escaping (T) -> Config.Value) -> Binding<T> {
@@ -82,6 +84,10 @@ struct SettingsPage: View {
     @AppStorage(Settings.passkeys, store: Settings.store) private var passkeysOn = true
     @AppStorage(Settings.securityKeyAll, store: Settings.store) private var keyEverywhere = false
     @AppStorage(Settings.settingsZoom, store: Settings.store) private var zoom = 1.0
+    @AppStorage("sidebarBack", store: Settings.store) private var showBack = true
+    @AppStorage("sidebarForward", store: Settings.store) private var showForward = true
+    @AppStorage("sidebarReload", store: Settings.store) private var showReload = true
+    @AppStorage("sidebarNewTab", store: Settings.store) private var showNewTab = true
     @FocusState private var searching: Bool
     private let passkeys = Passkeys.shared
 
@@ -171,7 +177,7 @@ struct SettingsPage: View {
             Spacer()
         }
         .padding(16)
-        .frame(width: 230 * zoom)
+        .frame(width: 190 * zoom)
     }
 
     private func card(_ group: Group) -> some View {
@@ -243,13 +249,21 @@ struct SettingsPage: View {
     private var appearance: [Group] {
         [Group(id: "text", symbol: "textformat.size", title: "Text", rows: [
             Row(id: "size", symbol: "textformat", title: "Text size", detail: "Sidebar and dashboard. ⌘+ and ⌘− zoom a page.",
-                control: AnyView(Picker("", selection: $textSize) { ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().fixedSize())),
+                control: AnyView(Picker("", selection: $textSize) { ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0) } }
+                    .pickerStyle(.segmented).labelsHidden().fixedSize())),
+         ]),
+         Group(id: "sidebar", symbol: "sidebar.left", title: "Sidebar", rows: [
+            Row(id: "back", symbol: "chevron.left", title: "Back", control: toggle($showBack)),
+            Row(id: "forward", symbol: "chevron.right", title: "Forward", control: toggle($showForward)),
+            Row(id: "reload", symbol: "arrow.clockwise", title: "Reload", control: toggle($showReload)),
+            Row(id: "newtab", symbol: "plus", title: "New tab", detail: "Hidden too when the sidebar is too narrow for it; ⌘T always opens one.",
+                control: toggle($showNewTab)),
+            Row(id: "usage", symbol: "cpu", title: "Show CPU and memory", detail: "At the sidebar's foot, and on each dashboard tile.",
+                control: toggle($showUsage)),
          ]),
          Group(id: "dashboard", symbol: "square.grid.2x2", title: "Dashboard", rows: [
             Row(id: "columns", symbol: "rectangle.split.3x1", title: "Columns", detail: "How many tiles a row of the dashboard (⌘D) holds.",
                 control: picker($columns, [("Automatic", 0)] + (1...6).map { ("\($0)", $0) })),
-            Row(id: "usage", symbol: "gauge.with.dots.needle.33percent", title: "Show CPU and memory", detail: "Each tab's, on its tile.",
-                control: toggle($showUsage)),
          ]),
          Group(id: "ads", symbol: "hand.raised", title: "Ads and trackers", rows: [
             Row(id: "adblock", symbol: "shield.lefthalf.filled", title: "Block ads and trackers",

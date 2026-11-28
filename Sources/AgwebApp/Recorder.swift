@@ -211,12 +211,11 @@ final class Recorder {
     /// A slot's time: frames on a 1/30 s grid.
     private static func at(_ slot: Int) -> CMTime { CMTime(value: CMTimeValue(slot) * 20, timescale: 600) }
 
-    /// The page's viewport: the web view minus the toolbar band a full-size content view puts over it.
-    /// Snapshot rects start at the top of the page, below that band, so only the height changes.
+    /// The page's viewport: the web view minus the band WebKit insets it below (MainWindow.topInset, none in agweb's
+    /// window). Snapshot rects start at the top of the page, below that band, so only the height changes.
     private static func viewport(of webView: WKWebView) -> CGRect? {
         guard let window = webView.window, MainWindow.isRendering(window) else { return nil }
-        let inWindow = webView.convert(webView.bounds, to: nil)
-        let inset = max(0, inWindow.maxY - window.contentLayoutRect.maxY)
+        let inset = MainWindow.topInset(of: window, webView)
         let height = webView.bounds.height - inset
         guard height > 0, webView.bounds.width > 0 else { return nil }
         return CGRect(x: 0, y: 0, width: webView.bounds.width, height: height)

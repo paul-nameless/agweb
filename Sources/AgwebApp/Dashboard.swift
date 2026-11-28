@@ -10,7 +10,6 @@ import WebKit
 // minimized, on another Space or with the screens asleep, the dashboard does nothing.
 extension Browser {
     func dashboardChanged(_ open: Bool) {
-        dashboardTask?.cancel()
         dashboardNap?.cancel()
         dashboardRetake?.cancel()
         dashboardObserver.map(NotificationCenter.default.removeObserver)
@@ -41,10 +40,16 @@ extension Browser {
                 }
             }
         }
+    }
+
+    /// The sidebar's CPU and memory total, and the dashboard's figures and "ago" labels: every 5 s while the window
+    /// can be seen, nothing sampled otherwise. Started at launch.
+    func startUsage() {
         dashboardTask = Task { [weak self] in
             while !Task.isCancelled, let self {
                 if self.windowSeen {
                     self.model.dashboardNow = Date()
+                    // Settings ▸ Appearance ▸ Sidebar ▸ Show CPU and memory: off, nothing is measured.
                     if Settings.store.bool(forKey: Settings.showUsage) {
                         self.model.processes = self.usageSampler.sample()
                     } else if !self.model.processes.isEmpty {
@@ -53,8 +58,7 @@ extension Browser {
                 }
                 // A first sample (after a wait) has no CPU: the next comes half a second later.
                 let noCPU = self.model.processes.values.contains { $0.usage.cpu == nil }
-                let seconds = self.windowSeen ? (noCPU ? 0.5 : 5.0) : 3600
-                let nap = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+                let nap = Task { _ = try? await Task.sleep(for: .seconds(self.windowSeen && noCPU ? 0.5 : 5)) }
                 self.dashboardNap = nap
                 await nap.value
             }
@@ -124,12 +128,12 @@ struct DashboardView: View {
     }
 }
 
-/// The toolbar's middle while the dashboard is open: tab count and every process counted once, with the split by
-/// kind in the tooltip. Empty with Settings ▸ CPU and memory off.
+/// The sidebar's foot: every process counted once; the tooltip has the tab count and the split by kind. Shrinks to
+/// fit the sidebar, never widens it.
 struct UsageTotal: View {
     let model: BrowserModel
-    @AppStorage(Settings.showUsage, store: Settings.store) private var showUsage = true
     @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
+    @AppStorage(Settings.showUsage, store: Settings.store) private var showUsage = true
 
     var body: some View {
         let tabs = model.workspaces.reduce(0) { $0 + $1.tabs.count }
@@ -152,13 +156,31 @@ struct UsageTotal: View {
             left.removeAll { matches($0.name) }
             return "\(kind): \(sum(mine).label)"
         }
-        return Label("\(tabs) \(tabs == 1 ? "tab" : "tabs") · " + sum(usage.values).label, systemImage: "gauge.with.dots.needle.33percent")
-            .font(.system(size: 12 * textSize.scale)).monospacedDigit().foregroundStyle(.primary)
-            // The toolbar shows a Label as its icon alone.
-            .labelStyle(.titleAndIcon)
+        return UsageText(usage: sum(usage.values))
+            // A little brighter than secondary, as the workspace names.
+            .font(.system(size: 12 * textSize.scale)).foregroundStyle(Color.primary.opacity(0.72))
+            .lineLimit(1)
+            .minimumScaleFactor(0.6)
             .padding(.horizontal, 10)
-            .fixedSize()
-            .help(parts.joined(separator: "\n"))
+            .help((["\(tabs) \(tabs == 1 ? "tab" : "tabs"), \(usage.count) processes"] + parts).joined(separator: "\n"))
+    }
+}
+
+/// CPU and memory as symbols and figures, no words: the sidebar's total and each dashboard tile.
+struct UsageText: View {
+    let usage: Usage
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let cpu = usage.cpu {
+                Image(systemName: "cpu")
+                Text(String(format: "%.1f%%", cpu))
+                    .padding(.trailing, 4)
+            }
+            Image(systemName: "memorychip")
+            Text(ByteCountFormatter.string(fromByteCount: Int64(usage.memory), countStyle: .memory))
+        }
+        .monospacedDigit()
     }
 }
 
@@ -236,7 +258,11 @@ private struct TabTile: View {
             }
             .font(.system(size: 13 * scale))
             if let usage {
-                Text(usage.label + (shared ? " · shared" : "")).font(.system(size: 10 * scale)).monospacedDigit().foregroundStyle(.secondary)
+                HStack(spacing: 4) {
+                    UsageText(usage: usage)
+                    if shared { Text("· shared") }
+                }
+                .font(.system(size: 10 * scale)).foregroundStyle(.secondary)
                     .help(shared ? "This page shares its process with another tab, so both show the same numbers" : "This page's process")
             }
             if driven, let last = workspace.lastCommand, let at = workspace.lastCommandAt {

@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             exit(0)
         }
         let browser = browser
+        // macOS's own window tabs, which agweb doesn't use: without this the View menu gets Show Tab Bar and Show All Tabs.
+        NSWindow.allowsAutomaticWindowTabbing = false
         Profiles.sweepDeletedStores()
         AdBlock.shared.start()
         // A test instance on its own root never touches the person's PATH or agents.
@@ -29,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browser.restoreWorkspaces()
         browser.scheduleCloseUnused()
         browser.scheduleUnloadIdle()
+        browser.startUsage()
         do {
             try serve(path: path) { request in await browser.handle(request) }
         } catch {
@@ -199,7 +202,7 @@ private func makeMainMenu(target: MainWindow, installs: InstallActions, about: A
     ])
     submenu("View", [
         // Nil target: the window's split view controller answers it and retitles it Show or Hide Sidebar.
-        item("Hide Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s", [.command, .control]),
+        item("Hide Sidebar", #selector(NSSplitViewController.toggleSidebar(_:)), "s"),
         item("Dashboard", #selector(MainWindow.toggleDashboard(_:)), "d", to: target),
         .separator(),
         item("Reload Page", #selector(MainWindow.reloadPage(_:)), "r", to: target),

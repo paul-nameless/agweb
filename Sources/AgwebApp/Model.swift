@@ -87,7 +87,7 @@ final class BrowserModel {
 
     /// The sidebar's order, for ⌘1…⌘9 and next/previous tab.
     var tabOrder: [Int] { (settingsOnTop ? [Self.settingsID] : []) + workspaces.flatMap(rowIDs) }
-    /// agweb's processes and their usage, sampled while the dashboard is open with Settings ▸ CPU and memory on.
+    /// agweb's processes and their usage, sampled every 5 s while the window can be seen (the sidebar's total, the tiles).
     var processes: [pid_t: (name: String, usage: Usage)] = [:]
     /// The dashboard's clock for "N s ago", advanced with the usage figures every 5 s.
     var dashboardNow = Date()
@@ -662,6 +662,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     nonisolated let id: Int
     var title = ""
+    /// For the sidebar's back and forward buttons.
+    var canGoBack = false
+    var canGoForward = false
     /// The dashboard's picture of the tab, and when an agent last acted on it (its place there).
     var thumbnail: NSImage?
     /// The picture was taken mid-load: a full one replaces it once the load finishes.
@@ -824,6 +827,12 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
             webView.observe(\.title) { [weak self] webView, _ in
                 // An unloaded tab's web view forgets its title; the sidebar keeps showing the page's.
                 Task { @MainActor in if self?.unloaded == false { self?.title = webView.title ?? "" } }
+            },
+            webView.observe(\.canGoBack) { [weak self] webView, _ in
+                Task { @MainActor in self?.canGoBack = webView.canGoBack }
+            },
+            webView.observe(\.canGoForward) { [weak self] webView, _ in
+                Task { @MainActor in self?.canGoForward = webView.canGoForward }
             },
             webView.observe(\.url) { [weak self] webView, _ in
                 Task { @MainActor in
@@ -1055,7 +1064,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// The page process was killed (Unload.swift) or crashed, so every page in its history is gone: a back or forward
     /// onto a form's result would send the form again. Without the back/forward cache that holds for every tab.
     @ObservationIgnored var lostPages = false
-    /// An explicit reload (the agent's or the toolbar's) under way, up to its commit: it may send a form again, its
+    /// An explicit reload (the agent's or the person's) under way, up to its commit: it may send a form again, its
     /// redirects included.
     @ObservationIgnored var resubmitAllowed = false
     @ObservationIgnored private var useSavedAt = Date.distantPast
@@ -1171,7 +1180,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         commits += 1
         resubmitAllowed = false
         postedPage = loadingMethod == "POST"
-        // However it got here (the toolbar's reload, a load that bypassed loadIfPending), the page is back.
+        // However it got here (the person's reload, a load that bypassed loadIfPending), the page is back.
         unloaded = false
         // A reopened tab starts with its saved title; on a page with none, the title never changes, so KVO never fires.
         title = webView.title ?? ""

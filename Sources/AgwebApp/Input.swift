@@ -115,7 +115,7 @@ enum NativeInput {
                               clickCount: Int = 1, held: Held = Held()) throws -> NSEvent {
         guard let window = webView.window else { throw Failure("tab has no window to receive input") }
         let scale = webView.pageZoom * webView.magnification
-        // Under a full-size content view WebKit insets the page below the toolbar; the viewport starts there.
+        // WebKit may inset the page below a band at the top (MainWindow.topInset; none in agweb's window); the viewport starts there.
         let topInset = max(0, webView.bounds.height - viewportHeight * scale)
         var point = CGPoint(x: cssPoint.x * scale, y: cssPoint.y * scale + topInset)
         if !webView.isFlipped { point.y = webView.bounds.height - point.y }

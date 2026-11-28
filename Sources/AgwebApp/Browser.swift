@@ -479,7 +479,7 @@ final class Browser {
             mainWindow.showQuietly()
             return "Settings shown (\(model.settingsSection))"
         case "screenshot" where options["window"] != nil:
-            // The whole window as the person sees it (sidebar, toolbar, Settings, the dashboard), for debugging agweb
+            // The whole window as the person sees it (sidebar, Settings, the dashboard, the page), for debugging agweb
             // itself; not in help or the skill.
             let path = try options["filename"] ?? { throw Failure("missing --filename") }()
             guard MainWindow.isRendering(mainWindow.window) else { throw Failure(MainWindow.notRendering(mainWindow.window)) }
@@ -505,7 +505,8 @@ final class Browser {
             // The figures and clock too: the loop waits while the window is covered, as it often is here, and a first
             // sample after a wait has no CPU yet, so a second one half a second later.
             model.dashboardNow = Date()
-            if Settings.store.bool(forKey: Settings.showUsage), model.processes.isEmpty || model.processes.values.contains(where: { $0.usage.cpu == nil }) {
+            // Always fresh: the sidebar's loop samples only while the window can be seen, so its figures may be old.
+            if Settings.store.bool(forKey: Settings.showUsage) {
                 model.processes = usageSampler.sample()
                 try await Task.sleep(for: .milliseconds(500))
                 model.processes = usageSampler.sample()
@@ -1367,7 +1368,7 @@ final class Browser {
         }
         func shot(_ rect: CGRect) async throws -> NSImage {
             let config = WKSnapshotConfiguration()
-            // Snapshot rects are in view points from the top of the page, below the toolbar band.
+            // Snapshot rects are in view points from the top of the page, below any band WebKit insets it by.
             func points(_ rect: CGRect) -> CGRect {
                 CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale)
             }
@@ -1416,7 +1417,7 @@ final class Browser {
                 return (try await shot(rect), note)
             }
             let view = try await viewportSize(tab)
-            // The view's bounds include the toolbar band; the page is the viewport.
+            // The view's bounds include any band WebKit insets the page by; the page is the viewport.
             guard fullPage else { return (try await shot(CGRect(origin: .zero, size: view)), nil) }
             // The page's own height, plus what its scroller hides: a message list sized to the window grows with it.
             let first = try numbers(try await tab.call(PageScripts.shotStart))

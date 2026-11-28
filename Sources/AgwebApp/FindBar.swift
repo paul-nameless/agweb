@@ -8,6 +8,13 @@ import WebKit
 /// it, the displayed tab changes or the dashboard opens.
 final class FindBar: NSView, NSTextFieldDelegate {
     let field = NSTextField()
+
+    /// A panel over the page: the window's background and a hairline edge, in either appearance.
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.borderColor = NSColor.separatorColor.cgColor
+    }
     private let count = NSTextField(labelWithString: "")
     private let webView: () -> WKWebView?
     private let close: () -> Void
@@ -28,7 +35,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
         count.textColor = .secondaryLabelColor
         count.font = .monospacedDigitSystemFont(ofSize: NSFont.smallSystemFontSize, weight: .regular)
         count.alignment = .right
-        // A fixed width, so "No matches" or "12 of 340" don't resize the toolbar item as they change.
+        // A fixed width, so "No matches" or "12 of 340" don't resize the bar as they change.
         let widest = ("1000 of 1000+" as NSString).size(withAttributes: [.font: count.font!]).width
         count.widthAnchor.constraint(equalToConstant: ceil(widest) + 4).isActive = true
         func button(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
@@ -291,8 +298,7 @@ extension MainWindow {
         focusFind(tries: 20)
     }
 
-    /// A toolbar item just unhidden joins the window only after the toolbar lays out again, which can take a few
-    /// run loop turns; until then the field can't take focus, so this retries.
+    /// A bar just unhidden may take a run loop turn or two before its field can take focus, so this retries.
     private func focusFind(tries: Int) {
         guard findOpen else { return }
         window.layoutIfNeeded()
@@ -300,10 +306,6 @@ extension MainWindow {
             findBar.field.selectText(nil)
         } else if tries > 0 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.focusFind(tries: tries - 1) }
-        } else {
-            // No room: the toolbar put the field in its overflow menu.
-            closeFind(refocus: false)
-            NSSound.beep()
         }
     }
 

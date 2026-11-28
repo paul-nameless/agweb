@@ -3,109 +3,27 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// Back, forward and reload on the left, the address field centered, new tab on the right; all act on the
-/// displayed tab. The dashboard swaps them for its CPU and memory total, keeping new tab.
-extension MainWindow: NSToolbarDelegate, NSTextFieldDelegate, NSToolbarItemValidation {
-    private static let back = NSToolbarItem.Identifier("back")
-    private static let forward = NSToolbarItem.Identifier("forward")
-    private static let reload = NSToolbarItem.Identifier("reload")
-    private static let address = NSToolbarItem.Identifier("address")
-    private static let newTabItem = NSToolbarItem.Identifier("newTab")
-    private static let dashboardItem = NSToolbarItem.Identifier("dashboard")
-    private static let usage = NSToolbarItem.Identifier("usage")
-    private static let find = NSToolbarItem.Identifier("find")
-
-    func installToolbar() {
+/// The address field at the top of the sidebar, under back, forward, reload and new tab; the first three act on the displayed tab. There
+/// is no toolbar: the sidebar holds the window's controls, and the page fills the rest. The Settings tab is a tab
+/// here too: its address shows (`agweb:settings/<section>`), and typing another one opens it in a new tab.
+extension MainWindow: NSTextFieldDelegate {
+    func installChrome() {
         urlField.placeholderString = "Enter address"
-        urlField.lineBreakMode = .byTruncatingTail
+        urlField.lineBreakMode = .byTruncatingMiddle
         urlField.usesSingleLineMode = true
-        urlField.cell?.isScrollable = true
-        urlField.bezelStyle = .roundedBezel
-        urlField.alignment = .center
+        // Not scrollable at rest, or the middle cut never shows; scrollable while typing (AddressField).
+        urlField.cell?.isScrollable = false
+        urlField.isBordered = false
+        urlField.drawsBackground = false
+        urlField.focusRingType = .none
+        urlField.font = .systemFont(ofSize: NSFont.systemFontSize)
         urlField.delegate = self
-        let toolbar = NSToolbar(identifier: "main")
-        toolbar.delegate = self
-        toolbar.displayMode = .iconOnly
-        toolbar.centeredItemIdentifiers = [Self.address, Self.usage]
-        window.toolbar = toolbar
-        window.toolbarStyle = .unified
         trackDisplayedURL()
     }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [Self.dashboardItem, .sidebarTrackingSeparator, Self.back, Self.forward, Self.reload,
-         .flexibleSpace, Self.address, Self.usage, Self.find, .flexibleSpace, Self.newTabItem]
-    }
-
-    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        toolbarDefaultItemIdentifiers(toolbar)
-    }
-
-    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
-        let item = NSToolbarItem(itemIdentifier: id)
-        switch id {
-        case Self.address:
-            item.view = urlField
-            item.label = "Address"
-            urlMinWidth = urlField.widthAnchor.constraint(greaterThanOrEqualToConstant: 420)
-            urlMinWidth?.isActive = true
-            urlField.widthAnchor.constraint(lessThanOrEqualToConstant: 720).isActive = true
-            return item
-        case Self.usage:
-            let total = NSHostingView(rootView: UsageTotal(model: model))
-            total.sizingOptions = .intrinsicContentSize
-            item.view = total
-            item.label = "CPU and Memory"
-            item.isHidden = !model.dashboardOpen
-            return item
-        case Self.find:
-            item.view = findBar
-            item.label = "Find"
-            item.isHidden = !findOpen
-            return item
-        case Self.back: configure(item, "Back", "chevron.left", #selector(goBack(_:)))
-        case Self.forward: configure(item, "Forward", "chevron.right", #selector(goForward(_:)))
-        case Self.reload: configure(item, "Reload", "arrow.clockwise", #selector(reloadPage(_:)))
-        case Self.newTabItem: configure(item, "New Tab", "plus", #selector(newTab(_:)))
-        case Self.dashboardItem:
-            // A push-on/push-off button shows the dashboard's state; a plain toolbar item can't.
-            dashboardButton.image = NSImage(systemSymbolName: "square.grid.2x2", accessibilityDescription: "Dashboard")
-            dashboardButton.bezelStyle = .toolbar
-            dashboardButton.setButtonType(.pushOnPushOff)
-            dashboardButton.target = self
-            dashboardButton.action = #selector(toggleDashboard(_:))
-            dashboardButton.toolTip = "Dashboard (⌘D)"
-            item.view = dashboardButton
-            item.label = "Dashboard"
-        default: return nil
-        }
-        return item
-    }
-
-    /// ⌘F shows the find field beside the address, which narrows to make room.
+    /// ⌘F shows the find field over the page's top right corner.
     func updateFindItem() {
-        urlMinWidth?.constant = findOpen ? 240 : 420
-        for item in window.toolbar?.items ?? [] where item.itemIdentifier == Self.find { item.isHidden = !findOpen }
-    }
-
-    private func configure(_ item: NSToolbarItem, _ label: String, _ symbol: String, _ action: Selector) {
-        item.label = label
-        item.toolTip = label
-        item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: label)
-        item.target = self
-        item.action = action
-        // Bordered items get their own bezel and the standard gap between neighbours.
-        item.isBordered = true
-    }
-
-    func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
-        if item.itemIdentifier == Self.newTabItem || item.itemIdentifier == Self.dashboardItem { return true }
-        guard let webView = model.displayedTab?.webView else { return false }
-        switch item.itemIdentifier {
-        case Self.back: return webView.canGoBack
-        case Self.forward: return webView.canGoForward
-        default: return true
-        }
+        findBar.isHidden = !findOpen
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -115,57 +33,195 @@ extension MainWindow: NSToolbarDelegate, NSTextFieldDelegate, NSToolbarItemValid
                 model.openSettings(section: section)
                 return true
             }
-            guard let tab = model.displayedTab, let url = Address.typed(urlField.stringValue) else { return true }
+            guard let url = Address.typed(urlField.stringValue) else { return true }
+            // From the Settings tab: a new tab in its place, as a browser's settings page navigates away.
+            if model.settingsShown {
+                model.onNewTab?(model.workspaces.first { $0.name == model.settingsPlace?.workspace })
+                // No new tab (no workspace for it): the address goes nowhere rather than into the tab underneath.
+                guard !model.settingsShown else { return true }
+                model.closeSettings()
+            }
+            // The tab the address was typed for, though an agent may have shown another meanwhile.
+            let tabs = model.workspaces.lazy.flatMap(\.tabs)
+            guard let tab = tabs.first(where: { $0.id == addressTabID }) ?? model.displayedTab else { return true }
             tab.markUsed()
             Task { _ = try? await tab.load(url) }
-            window.makeFirstResponder(tab.webView)
+            window.makeFirstResponder(tab === model.displayedTab ? tab.webView : nil)
+            addressTabID = model.displayedTabID
             return true
         case #selector(NSResponder.cancelOperation(_:)):
-            urlField.stringValue = model.displayedTab?.url ?? ""
-            window.makeFirstResponder(model.displayedTab?.webView)
+            urlField.stringValue = shownAddress
+            // A blank new tab's web view has no page process yet and would swallow ⌘L waiting for it: the window
+            // keeps the keyboard instead.
+            window.makeFirstResponder(shownAddress.isEmpty ? nil : model.displayedTab?.webView)
             return true
         default:
             return false
         }
     }
 
-    /// Mirrors the displayed tab's URL into the field, except while the user is typing in it. The dashboard and
-    /// Settings show no single tab, so they hide the address and the page buttons.
+    /// Drops an edit, restoring the field's look at rest (abortEditing skips textDidEndEditing).
+    func abortAddressEdit() {
+        urlField.abortEditing()
+        urlField.cell?.isScrollable = false
+        urlField.lineBreakMode = .byTruncatingMiddle
+    }
+
+    /// The displayed tab's URL, or the Settings tab's address.
+    var shownAddress: String {
+        if model.settingsShown { return "agweb:settings/\(model.settingsSection)" }
+        // A new tab's blank page shows an empty field, ready to type in.
+        let url = model.displayedTab?.url ?? ""
+        return url == "about:blank" ? "" : url
+    }
+
+    /// Mirrors the displayed tab's URL into the field, except while the user is typing in it. The dashboard shows
+    /// no single tab, so the field empties.
     private func trackDisplayedURL() {
-        let (url, dashboard, covered) = withObservationTracking {
-            (model.displayedTab?.url, model.dashboardOpen, model.covered)
+        let address = withObservationTracking {
+            (shownAddress, model.dashboardOpen, model.displayedTabID)
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.trackDisplayedURL() }
         }
-        if urlField.currentEditor() == nil { urlField.stringValue = url ?? "" }
-        urlField.isEnabled = model.displayedTab != nil
-        for item in window.toolbar?.items ?? [] where [Self.back, Self.forward, Self.reload, Self.address].contains(item.itemIdentifier) {
-            item.isHidden = covered
+        // Another tab shown while the field is being edited: an untouched field (⌘T then ⌘W) or one whose tab is gone
+        // takes the new tab's address; what the person typed stays (an agent's `show` or `ask` mustn't wipe it), and
+        // Enter loads it into the tab it was typed for.
+        if address.2 != addressTabID {
+            let editing = urlField.currentEditor() != nil
+            let tabGone = !model.workspaces.contains { $0.tabs.contains { $0.id == addressTabID } } && addressTabID != BrowserModel.settingsID
+            if !editing || urlField.stringValue == addressGiven || tabGone {
+                if editing { abortAddressEdit() }
+                addressTabID = address.2
+            }
         }
-        for item in window.toolbar?.items ?? [] where item.itemIdentifier == Self.usage { item.isHidden = !dashboard }
+        if urlField.currentEditor() == nil {
+            urlField.stringValue = address.1 ? "" : address.0
+            addressGiven = urlField.stringValue
+        }
+        urlField.isEnabled = !address.1 && (model.displayedTab != nil || model.settingsShown)
         closeFindIfStale()
     }
 }
 
-/// The address field with a hairline capsule edge while unfocused, so it reads as a field (the rounded bezel
-/// shows none in a unified toolbar); the focus ring replaces it while editing. A layer border, since overriding
-/// `draw` dims the field's text.
+/// The address field; plain, as the sidebar draws its rounded background.
 final class AddressField: NSTextField {
-    override func layout() { super.layout(); updateBorder() }
-    override func viewDidChangeEffectiveAppearance() { super.viewDidChangeEffectiveAppearance(); updateBorder() }
+    /// While editing the whole address scrolls; at rest a long one is cut in the middle, keeping its end.
     override func becomeFirstResponder() -> Bool {
-        defer { updateBorder() }
+        lineBreakMode = .byClipping
+        cell?.isScrollable = true
         return super.becomeFirstResponder()
     }
-    override func textDidEndEditing(_ notification: Notification) { super.textDidEndEditing(notification); updateBorder() }
 
-    private func updateBorder() {
-        // Before macOS 26 the bezel draws its own edge.
-        guard #available(macOS 26, *) else { return }
-        wantsLayer = true
-        guard let layer else { return }
-        layer.cornerRadius = bounds.height / 2
-        layer.borderWidth = currentEditor() == nil ? 1 : 0
-        effectiveAppearance.performAsCurrentDrawingAppearance { layer.borderColor = NSColor.separatorColor.cgColor }
+    override func textDidEndEditing(_ notification: Notification) {
+        super.textDidEndEditing(notification)
+        cell?.isScrollable = false
+        lineBreakMode = .byTruncatingMiddle
+    }
+}
+
+/// Back, forward and reload beside the window's buttons, then the address field.
+struct SidebarChrome: View {
+    let model: BrowserModel
+    let field: NSTextField
+    let back: () -> Void
+    let forward: () -> Void
+    let reload: () -> Void
+    @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
+    @AppStorage("sidebarBack", store: Settings.store) private var showBack = true
+    @AppStorage("sidebarForward", store: Settings.store) private var showForward = true
+    @AppStorage("sidebarReload", store: Settings.store) private var showReload = true
+    @AppStorage("sidebarNewTab", store: Settings.store) private var showNewTab = true
+
+    var body: some View {
+        let tab = model.covered ? nil : model.displayedTab
+        let scale = textSize.scale
+        let backButton = NavButton(symbol: "chevron.left", help: "Back", enabled: tab?.canGoBack == true, scale: scale, action: back)
+        let forwardButton = NavButton(symbol: "chevron.right", help: "Forward", enabled: tab?.canGoForward == true, scale: scale, action: forward)
+        let reloadButton = NavButton(symbol: "arrow.clockwise", help: "Reload", enabled: tab != nil, scale: scale, action: reload)
+        let newTabButton = NavButton(symbol: "plus", help: "New tab (⌘T)", enabled: true, scale: scale) { model.onNewTab?(nil) }
+        VStack(spacing: 8) {
+            HStack(spacing: 0) {
+                // Room for the window's close, minimize and zoom buttons.
+                Spacer(minLength: 74)
+                // A narrow sidebar drops the plus first (⌘T stays).
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 2) {
+                        if showBack { backButton }
+                        if showForward { forwardButton }
+                        if showReload { reloadButton }
+                        if showNewTab { newTabButton }
+                    }
+                    HStack(spacing: 2) {
+                        if showBack { backButton }
+                        if showForward { forwardButton }
+                        if showReload { reloadButton }
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                // Offered all the room past the window's buttons, not half of it.
+                .layoutPriority(1)
+            }
+            .padding(.trailing, 4)
+            .frame(height: 28)
+            .padding(.top, 2)
+            FieldHost(field: field, size: 13 * scale)
+                .frame(height: 22 * scale)
+                .padding(.horizontal, 10).padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 9).fill(Color.primary.opacity(0.07)))
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+}
+
+private struct NavButton: View {
+    let symbol: String
+    let help: String
+    let enabled: Bool
+    let scale: CGFloat
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Image(systemName: symbol).font(.system(size: 14 * scale, weight: .medium)) }
+            .buttonStyle(NavButtonStyle(scale: scale))
+            .foregroundStyle(enabled ? .secondary : .quaternary)
+            .disabled(!enabled)
+            .help(help)
+    }
+}
+
+/// A rounded highlight under the pointer, darker and a touch smaller while pressed, so a click shows.
+private struct NavButtonStyle: ButtonStyle {
+    let scale: CGFloat
+    func makeBody(configuration: Configuration) -> some View { NavButtonFace(configuration: configuration, scale: scale) }
+}
+
+/// A view of its own, since a button style can't keep the hover state.
+private struct NavButtonFace: View {
+    let configuration: ButtonStyleConfiguration
+    let scale: CGFloat
+    @State private var hovering = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        configuration.label
+            .frame(width: 23 * scale, height: 22 * scale)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(
+                !enabled ? 0 : configuration.isPressed ? 0.18 : hovering ? 0.08 : 0)))
+            .scaleEffect(configuration.isPressed ? 0.92 : 1)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// The window's own address field (its delegate, ⌘L and the agents' checks all use that one instance), at the
+/// Settings text size.
+private struct FieldHost: NSViewRepresentable {
+    let field: NSTextField
+    let size: CGFloat
+    func makeNSView(context: Context) -> NSTextField { field }
+    func updateNSView(_ view: NSTextField, context: Context) {
+        if view.font?.pointSize != size { view.font = .systemFont(ofSize: size) }
     }
 }
