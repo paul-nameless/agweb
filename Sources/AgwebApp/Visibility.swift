@@ -30,7 +30,7 @@ extension Browser {
     func updateVisibility() {
         // The tab the person was looking at keeps playing as they look away (another tab, the dashboard), as in any
         // browser: a tab playing sound they can hear is muted only by them, from its menu.
-        let shown = model.dashboardOpen ? nil : model.displayedTab
+        let shown = model.covered ? nil : model.displayedTab
         if let left = shownTab, left !== shown, left.personSound == nil, left.audible { left.personSound = true }
         shownTab = shown
         for tab in model.workspaces.lazy.flatMap(\.tabs) {
@@ -94,7 +94,7 @@ extension Browser {
     }
 
     /// Shown in the window, whether or not anyone can see the window.
-    private func isDisplayed(_ tab: Tab) -> Bool { model.displayedTabID == tab.id && !model.dashboardOpen }
+    private func isDisplayed(_ tab: Tab) -> Bool { model.displayedTabID == tab.id && !model.covered }
 
     /// AgentWindow reports key while agweb is in the background, so a password field focused there by an agent, a
     /// page or the person before they switched away turns on secure input as in the front window: every event tap on

@@ -1,7 +1,7 @@
 import AgwebCore
 
 extension Browser {
-    /// After a setting changed (`config set`, the Settings window): open tabs follow at once.
+    /// After a setting changed (`config set`, the Settings tab): open tabs follow at once.
     func configChanged() {
         AdBlock.shared.settingChanged()
         for tab in model.workspaces.flatMap(\.tabs) { PageSettings.apply(tab) }

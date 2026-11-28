@@ -46,7 +46,9 @@ final class Browser {
         FakeDevices.shared.browser = self
         FakeDevices.sweep()
         model.onDisplay = { [weak self] id, used in
-            guard let self, let tab = self.model.displayedTab, tab.id == id else { return }
+            guard let self else { return }
+            self.mainWindow.showSettings(self.model.settingsShown)
+            guard let tab = self.model.displayedTab, tab.id == id else { return self.updateVisibility() }
             self.mainWindow.bringToTop(tab.webView)
             self.updateVisibility()
             Task { try? await tab.loadIfPending() }
@@ -69,7 +71,7 @@ final class Browser {
             MainActor.assumeIsolated { self?.releaseSecureInput() }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.releaseSecureInput() } }
         }
-        // `config set` and the Settings window reach open tabs at once.
+        // `config set` and the Settings tab reach open tabs at once.
         ConfigStore.shared.onChange = { [weak self] in self?.configChanged() }
         model.onCloseTab = { [weak self] tab in self?.closeTab(tab) }
         model.onSound = { [weak self] tab, heard in
@@ -183,10 +185,13 @@ final class Browser {
     /// Makes `tab` the one its agent drives. The window follows only when someone is already watching that
     /// workspace, so one agent never yanks the view away from another.
     private func drive(_ tab: Tab) {
-        let watching = model.displayedTab.map { $0.workspace === tab.workspace } ?? true
+        // Nothing displayed: the window shows it. The person in Settings: they stay there.
+        let watching = model.displayedTabID == BrowserModel.settingsID ? false : model.displayedTab.map { $0.workspace === tab.workspace } ?? true
         tab.workspace.currentID = tab.id
         tab.markUsed()
         if watching { model.display(tab.id) }
+        // Under Settings with no tab before them: this one is shown when they close, and saved as shown.
+        if model.displayedTabID == BrowserModel.settingsID, model.beforeSettings == nil { model.beforeSettings = tab.id }
         updateVisibility()
     }
 
@@ -211,6 +216,8 @@ final class Browser {
             let opener = tab.opener.flatMap { opener in workspace.tabs.contains { $0 === opener } ? opener : nil }
             workspace.currentID = opener?.id ?? (workspace.tabs.indices.contains(index) ? workspace.tabs[index] : workspace.tabs.last)?.id
         }
+        // The tab under Settings: they go back to the one that replaces it.
+        if model.beforeSettings == tab.id { model.beforeSettings = (workspace.current ?? model.workspaces.lazy.flatMap(\.tabs).first)?.id }
         if model.displayedTabID == tab.id {
             if let next = workspace.current ?? model.workspaces.lazy.flatMap(\.tabs).first {
                 model.display(next.id, used: false)
@@ -277,9 +284,10 @@ final class Browser {
     }
 
     private func newTabFromUser(in workspace: Workspace?) {
-        guard let workspace = workspace ?? model.displayedTab?.workspace ?? (try? existingOrNewWorkspace(named: Self.userWorkspace, profile: nil)) else { return }
+        let besideSettings = model.workspaces.first { $0.name == model.settingsPlace?.workspace && model.displayedTabID == BrowserModel.settingsID }
+        guard let workspace = workspace ?? model.displayedTab?.workspace ?? besideSettings ?? (try? existingOrNewWorkspace(named: Self.userWorkspace, profile: nil)) else { return }
         let tab = makeTab(in: workspace, configuration: nil, opener: nil)
-        model.dashboardOpen = false
+        model.uncover()
         model.display(tab.id)
         mainWindow.focusAddress()
     }
@@ -290,7 +298,7 @@ final class Browser {
         guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               let workspace = try? existingOrNewWorkspace(named: Self.userWorkspace, profile: nil) else { return }
         let tab = makeTab(in: workspace, configuration: nil, opener: nil)
-        model.dashboardOpen = false
+        model.uncover()
         model.display(tab.id)
         Task { _ = try? await tab.load(url) }
         let window = mainWindow.window

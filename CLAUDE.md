@@ -15,7 +15,7 @@ Agent actions never activate the app, raise or focus its window, or pop anything
   - `Motion.swift`: the human pointer and typing rhythm.
   - `FilterList.swift`: filter lists to WebKit content rules.
   - `Passkey.swift`: WebAuthn encoding and the public suffix check.
-  - `Config.swift`: the settings `agweb config` and the Settings window change (one table: name, levels, values, help), which level's value applies (workspace, then its profile, then global, then default) and `settings.json`'s format.
+  - `Config.swift`: the settings `agweb config` and the Settings tab change (one table: name, levels, values, help), which level's value applies (workspace, then its profile, then global, then default) and `settings.json`'s format.
   - `ProxySpec.swift`: a profile's proxy URL.
   - Also the socket protocol and address parsing.
 - `Sources/AgwebApp`: the app.
@@ -36,7 +36,7 @@ Agent actions never activate the app, raise or focus its window, or pop anything
   - `PasskeyStores.swift`: passkeys per profile (Keychain, file, or in memory for a fresh workspace).
   - `SecurityKey.swift`: a USB security key (YubiKey) beside agweb's passkeys, for profiles the person switched it on for in Settings (never an agent): sign-ups, and sign-ins no agweb passkey answers, go to the key, with the PIN and touch in a bar in the tab (`KeyCeremony`), and every step in `<root>/logs/security-key.log`. `SecurityKeyCTAP.swift` speaks CTAP2 over HID itself (framing, CBOR and PIN protocols in `AgwebCore/CTAP.swift`). WebKit's own client (`_WKWebAuthenticationPanel`, tried and dropped) made the person touch the key twice, once before the PIN; libfido2 from Homebrew can't load under the hardened runtime.
   - `Recorder.swift`: records video.
-  - `Window.swift`, `Toolbar.swift`, `Settings.swift`: the UI.
+  - `Window.swift`, `Toolbar.swift`: the UI. `Settings.swift`: the Settings tab (⌘,), native views over the content area as the dashboard is, a row in the sidebar where a new tab would go (`BrowserModel.settingsID`), closed with ⌘W.
 - `Sources/agweb`: the CLI. It launches the app with `open -g` when nobody holds the socket's lock, passing `AGWEB_ROOT` on.
 
 ## Build and test

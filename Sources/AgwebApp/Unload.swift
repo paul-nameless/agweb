@@ -37,7 +37,7 @@ extension Browser {
     private func unloadable(_ tab: Tab, limit: Double, now: Double) -> Bool {
         let workspace = tab.workspace
         guard workspace.unloads, !workspace.busy, workspace.recorder == nil, !tab.unloaded, tab.pendingURL == nil,
-              tab.id != model.displayedTabID, !needsVisible(tab), tab.asking == nil, tab.liveCaptures == 0, tab.held.button == nil,
+              tab.id != model.shownTabID, !needsVisible(tab), tab.asking == nil, tab.liveCaptures == 0, tab.held.button == nil,
               tab.held.modifiers.isEmpty, !tab.downloading, !tab.webView.isLoading, now - max(tab.usedClock, tab.seenClock) > limit,
               let scheme = tab.webView.url?.scheme, scheme == "http" || scheme == "https" else { return false }
         return tab.processID > 0
@@ -49,7 +49,7 @@ extension Browser {
         let limit = pressureUntil > Date() ? min(setting, Self.unloadUnderPressure) : setting
         let now = RunningClock.now
         let tabs = model.workspaces.flatMap(\.tabs)
-        for tab in tabs where tab.id == model.displayedTabID && !model.dashboardOpen || tab.audible { tab.seenClock = now }
+        for tab in tabs where tab.id == model.displayedTabID && !model.covered || tab.audible { tab.seenClock = now }
         var done = Set<pid_t>()
         for tab in tabs where unloadable(tab, limit: limit, now: now) {
             let pid = tab.processID

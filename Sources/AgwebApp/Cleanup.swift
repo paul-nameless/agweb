@@ -23,7 +23,7 @@ extension Browser {
         let days = ConfigStore.shared.global("close-unused-days")?.int ?? 7
         guard days > 0 else { return }
         let now = RunningClock.now, limit = Double(days) * 86_400
-        let shown = model.displayedTabID
+        let shown = model.shownTabID
         // No current tab: the person's own workspace, or an agent's whose last tab closed, which may go once old.
         for workspace in model.workspaces where workspace.currentID != nil || workspace.tabs.isEmpty {
             guard !workspace.busy, workspace.recorder == nil, !workspace.tabs.contains(where: { $0.asking != nil }) else { continue }

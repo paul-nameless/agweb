@@ -50,7 +50,7 @@ extension Browser {
             try? await Task.sleep(for: .seconds(1))
             guard !Task.isCancelled else { return }
             // The tab the person is looking at may be one they log in to by hand.
-            await self.model.displayedTab?.captureSession()
+            await self.model.shownTab?.captureSession()
             guard !Task.isCancelled else { return }
             self.saveWorkspaces()
             // So a crash loses at most the last second of cookie logins; sessionStorage is saved on commands and quit.
@@ -60,7 +60,7 @@ extension Browser {
 
     func saveWorkspaces() {
         saveTask?.cancel()
-        let displayed = model.displayedTab
+        let displayed = model.shownTab
         let state = SavedWorkspaces(
             workspaces: model.workspaces.map { workspace in
                 .init(name: workspace.name, profile: workspace.profile, current: workspace.tabs.firstIndex { $0.id == workspace.currentID },
@@ -117,6 +117,9 @@ extension Browser {
         if let name = state.displayed, let index = state.displayedIndex,
            let tabs = model.workspaces.first(where: { $0.name == name })?.tabs, tabs.indices.contains(index) {
             model.display(tabs[index].id, used: false)
+        } else if let first = model.workspaces.lazy.flatMap(\.tabs).first {
+            // None saved (Settings showed over no tab): a blank window would hide every tab until one is clicked.
+            model.display(first.id, used: false)
         }
         if state.dashboard == true { model.dashboardOpen = true }
         pruneThumbnails()

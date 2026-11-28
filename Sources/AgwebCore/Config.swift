@@ -25,7 +25,7 @@ public enum Config {
     public struct Key: Sendable {
         public enum Kind: Equatable, Sendable {
             case toggle
-            /// The Settings window's choices, so it can always show the value.
+            /// The Settings tab's choices, so it can always show the value.
             case choice([Int])
             case proxy
         }

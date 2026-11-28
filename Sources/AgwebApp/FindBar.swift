@@ -278,7 +278,9 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
 extension MainWindow {
     @objc func showFind(_ sender: Any?) {
-        guard model.displayedTab != nil, !model.dashboardOpen else { return NSSound.beep() }
+        // The Settings tab has its own search field.
+        if model.settingsShown { return model.settingsFind += 1 }
+        guard model.displayedTab != nil, !model.covered else { return NSSound.beep() }
         if !findOpen {
             findOpen = true
             findBar.active = true
@@ -322,6 +324,6 @@ extension MainWindow {
 
     /// Called when the displayed tab or the dashboard changes.
     func closeFindIfStale() {
-        if findOpen, model.dashboardOpen || model.displayedTabID != findTabID { closeFind(refocus: false) }
+        if findOpen, model.covered || model.displayedTabID != findTabID { closeFind(refocus: false) }
     }
 }

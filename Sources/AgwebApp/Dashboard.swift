@@ -22,6 +22,8 @@ extension Browser {
             captureAwake(but: hiding)
         }
         mainWindow.showDashboard(open)
+        // Out of the window under the dashboard, so typing can't reach its search field.
+        mainWindow.showSettings(model.settingsShown)
         updateVisibility()
         scheduleSave()
         guard open else { return }

@@ -10,7 +10,7 @@ enum Settings {
     /// never changes or deletes the person's.
     static let store: UserDefaults = {
         let store = Agweb.isDefaultRoot ? .standard : UserDefaults(suiteName: Agweb.settingsSuite(root: Agweb.root))!
-        store.register(defaults: [showUsage: true, passkeys: true])
+        store.register(defaults: [showUsage: true, passkeys: true, settingsZoom: 1.0])
         return store
     }()
     static let showUsage = "dashboardShowsUsage"
@@ -22,6 +22,8 @@ enum Settings {
     static let securityKeyProfiles = "agwebSecurityKeyProfiles"
     /// Every workspace's, fresh ones included.
     static let securityKeyAll = "agwebSecurityKeyAll"
+    /// The Settings tab's text size, ⌘+ and ⌘− there.
+    static let settingsZoom = "settingsZoom"
 
     /// A global setting (Config, in settings.json), as the window's controls change it.
     @MainActor static func binding<T>(_ name: String, _ read: @escaping (Config.Value?) -> T, _ write: @escaping (T) -> Config.Value) -> Binding<T> {
@@ -41,55 +43,91 @@ enum TextSize: Int, CaseIterable {
     var scale: CGFloat { [0.9, 1, 1.25][rawValue] }
 }
 
-/// Agweb's passkeys, one section per profile (and one per fresh workspace holding in-memory passkeys). Anyone sees
-/// sites and users (as `agweb passkey list` does); deleting waits for the Mac owner's check.
-struct PasskeySettings: View {
-    @AppStorage(Settings.passkeys, store: Settings.store) private var enabled = true
-    @AppStorage(Settings.securityKeyAll, store: Settings.store) private var keyEverywhere = false
-    private let passkeys = Passkeys.shared
+/// Settings (⌘,) as a page in the window's content area, like the dashboard: sections on the left with a search,
+/// each section's settings on the right as rows in cards. Native views; no web page.
+struct SettingsPage: View {
+    enum Section: String, CaseIterable, Identifiable {
+        case general = "General", appearance = "Appearance", passkeys = "Passkeys"
+        var id: String { rawValue }
+        var symbol: String { ["gearshape", "paintbrush", "person.badge.key"][Self.allCases.firstIndex(of: self)!] }
+    }
+
+    struct Row: Identifiable {
+        let id: String
+        let symbol: String
+        let title: String
+        var detail: String? = nil
+        let control: AnyView
+    }
+
+    struct Group: Identifiable {
+        let id: String
+        let symbol: String
+        let title: String
+        var rows: [Row]
+    }
+
+    let model: BrowserModel
+    @State private var section = Section.general
+    @State private var query = ""
+    @State private var cli = ""
+    @State private var skill: [String] = []
+    @State private var adBlockStatus = ""
     @State private var deleting: PasskeyEntry?
     @State private var problem: String?
+    @AppStorage(Settings.showUsage, store: Settings.store) private var showUsage = true
+    @AppStorage(Settings.columns, store: Settings.store) private var columns = 0
+    @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
+    @AppStorage(Settings.passkeys, store: Settings.store) private var passkeysOn = true
+    @AppStorage(Settings.securityKeyAll, store: Settings.store) private var keyEverywhere = false
+    @AppStorage(Settings.settingsZoom, store: Settings.store) private var zoom = 1.0
+    @FocusState private var searching: Bool
+    private let passkeys = Passkeys.shared
+
+    /// Sizes follow ⌘+ and ⌘−; macOS's text styles don't scale.
+    private func font(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size * zoom, weight: weight) }
 
     var body: some View {
+        // Redraws when a global setting or a passkey changes, by an agent too.
+        let _ = ConfigStore.shared.file
         let _ = passkeys.revision
-        let keys = passkeys.entries()
-        let groups = Set(keys.map(\.group) + Profiles.names.map { "profile \($0)" }).sorted()
-        Form {
-            Section {
-                Toggle("Answer passkey requests with Agweb's passkeys", isOn: $enabled)
-                    .onChange(of: enabled) { passkeys.settingChanged() }
-            } footer: {
-                Text("Each profile's passkeys. Agents sign up and sign in with them with no prompt; they delete only what an agent made. "
-                     + (passkeys.store is KeychainPasskeyStore ? "Kept in your login Keychain." : "This instance runs on its own folder and keeps them in a file there."))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section {
-                Toggle("Use a security key plugged into this Mac", isOn: $keyEverywhere)
-                    .onChange(of: keyEverywhere) { passkeys.keySettingChanged() }
-            } header: { Text("Security keys") } footer: {
-                Text("For every workspace, or one profile below. You type the PIN and touch the key in the tab; agents never see the PIN. "
-                     + "Log: \(KeyLog.file.path)")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            .disabled(!enabled)
-            if groups.isEmpty {
-                Section { Text("None yet. Profiles appear here once a workspace is opened with -p NAME.").foregroundStyle(.secondary) }
-            }
-            ForEach(groups, id: \.self) { group in
-                let rows = keys.filter { $0.group == group }
-                Section(group.prefix(1).uppercased() + group.dropFirst()) {
-                    if group.hasPrefix("profile ") {
-                        let owner = PasskeyOwner.profile(String(group.dropFirst("profile ".count)))
-                        Toggle("Use a security key plugged into this Mac", isOn: Binding(get: { passkeys.usesKey(owner) }, set: { passkeys.setUsesKey($0, owner) }))
-                            .disabled(keyEverywhere || !enabled)
+        HStack(spacing: 0) {
+            sidebar
+            Divider()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    if query.isEmpty {
+                        Label(section.rawValue, systemImage: section.symbol).font(font(22, .semibold)).labelStyle(PageTitle())
+                        ForEach(groups(section)) { card($0) }
+                    } else {
+                        let found = Section.allCases.flatMap { section in
+                            groups(section).compactMap { group -> Group? in
+                                var group = group
+                                group.rows = group.rows.filter { "\(section.rawValue) \(group.title) \($0.title) \($0.detail ?? "")".localizedCaseInsensitiveContains(query) }
+                                return group.rows.isEmpty ? nil : Group(id: "\(section.rawValue)/\(group.id)", symbol: group.symbol,
+                                                                        title: "\(section.rawValue) ▸ \(group.title)", rows: group.rows)
+                            }
+                        }
+                        if found.isEmpty { Text("No setting matches “\(query)”.").foregroundStyle(.secondary) }
+                        ForEach(found) { card($0) }
                     }
-                    if rows.isEmpty { Text("No passkeys").foregroundStyle(.secondary) }
-                    ForEach(rows) { entry in row(entry) }
                 }
+                .padding(.horizontal, 32).padding(.vertical, 28)
+                .frame(maxWidth: 760 * zoom, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
         }
-        .formStyle(.grouped)
-        .frame(width: 600, height: 600)
+        .font(font(13))
+        .controlSize(zoom >= 1.4 ? .large : zoom < 0.9 ? .small : .regular)
+        .background(Color(nsColor: .windowBackgroundColor))
+        // Off first: AppKit may have taken the focus without SwiftUI knowing, leaving `searching` true.
+        .onChange(of: model.settingsFind) { searching = false; DispatchQueue.main.async { searching = true } }
+        .onAppear {
+            cli = CLIInstaller.status
+            skill = SkillInstaller.agents.map { "\($0.name): \(SkillInstaller.status($0.folder))" }
+            adBlockStatus = AdBlock.shared.summary
+        }
+        .onChange(of: ConfigStore.shared.global("adblock")) { adBlockStatus = AdBlock.shared.summary }
         .confirmationDialog("Delete the passkey for \(deleting?.passkey.label ?? "")?",
                             isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } })) {
             Button("Delete", role: .destructive) {
@@ -100,22 +138,175 @@ struct PasskeySettings: View {
         .alert("Passkeys", isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })) {} message: { Text(problem ?? "") }
     }
 
-    private func row(_ entry: PasskeyEntry) -> some View {
-        let date = Date.FormatStyle(date: .abbreviated, time: .omitted)
-        let user = entry.passkey.userName.isEmpty ? entry.passkey.displayName : entry.passkey.userName
-        return HStack(alignment: .firstTextBaseline) {
-            Image(systemName: "person.badge.key").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(entry.passkey.rpID)
-                Text([user, entry.passkey.byPerson == false ? "made by an agent" : "",
-                      entry.passkey.lastUsed.map { "used \($0.formatted(date))" } ?? "created \(entry.passkey.created.formatted(date))"]
-                    .filter { !$0.isEmpty }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary)
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Settings").font(font(17, .semibold)).padding(.horizontal, 10).padding(.bottom, 8)
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField("Find a setting", text: $query).textFieldStyle(.plain).focused($searching)
+                if !query.isEmpty {
+                    Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.1)))
+            .padding(.bottom, 10)
+            ForEach(Section.allCases) { item in
+                let selected = item == section && query.isEmpty
+                Button { section = item; query = "" } label: {
+                    Label(item.rawValue, systemImage: item.symbol)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 10).padding(.vertical, 7)
+                        .foregroundStyle(selected ? .primary : .secondary)
+                        .fontWeight(selected ? .semibold : .regular)
+                        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.primary.opacity(0.08) : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             Spacer()
-            Button { deleting = entry } label: { Image(systemName: "trash") }.help("Delete this passkey")
         }
-        .buttonStyle(.borderless)
+        .padding(16)
+        .frame(width: 230 * zoom)
+    }
+
+    private func card(_ group: Group) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label(group.title.uppercased(), systemImage: group.symbol)
+                .font(font(11, .semibold)).tracking(0.6).foregroundStyle(.secondary).padding(.leading, 4)
+            VStack(spacing: 0) {
+                ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 { Divider().padding(.leading, 60) }
+                    HStack(spacing: 14) {
+                        Image(systemName: row.symbol).font(font(14)).foregroundStyle(.secondary)
+                            .frame(width: 30 * zoom, height: 30 * zoom)
+                            .background(RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.06)))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title)
+                            if let detail = row.detail { Text(detail).font(font(12)).foregroundStyle(.secondary).textSelection(.enabled) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        row.control
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 11)
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.035)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.09)))
+        }
+    }
+
+    // MARK: Sections
+
+    private func groups(_ section: Section) -> [Group] {
+        switch section {
+        case .general: general
+        case .appearance: appearance
+        case .passkeys: passkeyGroups
+        }
+    }
+
+    private func toggle(_ binding: Binding<Bool>) -> AnyView { AnyView(Toggle("", isOn: binding).toggleStyle(.switch).labelsHidden()) }
+
+    private func picker(_ binding: Binding<Int>, _ choices: [(String, Int)]) -> AnyView {
+        AnyView(Picker("", selection: binding) { ForEach(choices, id: \.1) { Text($0.0).tag($0.1) } }.labelsHidden().fixedSize())
+    }
+
+    private var general: [Group] {
+        [Group(id: "cli", symbol: "terminal", title: "Command line", rows: [
+            Row(id: "cli", symbol: "chevron.left.forwardslash.chevron.right", title: "Command line tool",
+                detail: "\(cli). Links agweb into /usr/local/bin.",
+                control: AnyView(Button("Install") { CLIInstaller.runWithAlert(); cli = CLIInstaller.status })),
+            Row(id: "skill", symbol: "sparkles", title: "Agent skill", detail: skill.joined(separator: "\n"),
+                control: AnyView(Button("Install") { skill = SkillInstaller.install() })),
+         ]),
+         Group(id: "workspaces", symbol: "square.stack", title: "Workspaces", rows: [
+            Row(id: "close", symbol: "clock.arrow.circlepath", title: "Close unused workspaces and tabs after",
+                detail: "Only time agweb is running counts. Your own workspaces and what an agent is working on stay.",
+                control: picker(Settings.choice("close-unused-days"), [("1 day", 1), ("3 days", 3), ("7 days", 7), ("30 days", 30), ("Never", 0)])),
+            Row(id: "unload", symbol: "moon.zzz", title: "Unload unused tabs after",
+                detail: "Frees the tab's memory; it reloads when used, losing typed text and scroll position. Sooner when the Mac is short on memory. Never the tab shown, nor one playing sound you can hear.",
+                control: picker(Settings.choice("unload-minutes"), [("10 minutes", 10), ("30 minutes", 30), ("2 hours", 120), ("Never", 0)])),
+         ]),
+         Group(id: "pages", symbol: "doc.richtext", title: "Pages", rows: [
+            Row(id: "bfcache", symbol: "arrow.uturn.backward", title: "Back/Forward cache", detail: "Instant Back, but 100 MB or more per page.",
+                control: toggle(Settings.toggle("back-forward-cache"))),
+            Row(id: "autoplay", symbol: "play.rectangle", title: "Video autoplay", detail: "Off, video and sound wait for a click.",
+                control: toggle(Settings.toggle("autoplay"))),
+         ])]
+    }
+
+    private var appearance: [Group] {
+        [Group(id: "text", symbol: "textformat.size", title: "Text", rows: [
+            Row(id: "size", symbol: "textformat", title: "Text size", detail: "Sidebar and dashboard. ⌘+ and ⌘− zoom a page.",
+                control: AnyView(Picker("", selection: $textSize) { ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0) } }.labelsHidden().fixedSize())),
+         ]),
+         Group(id: "dashboard", symbol: "square.grid.2x2", title: "Dashboard", rows: [
+            Row(id: "columns", symbol: "rectangle.split.3x1", title: "Columns", detail: "How many tiles a row of the dashboard (⌘D) holds.",
+                control: picker($columns, [("Automatic", 0)] + (1...6).map { ("\($0)", $0) })),
+            Row(id: "usage", symbol: "gauge.with.dots.needle.33percent", title: "Show CPU and memory", detail: "Each tab's, on its tile.",
+                control: toggle($showUsage)),
+         ]),
+         Group(id: "ads", symbol: "hand.raised", title: "Ads and trackers", rows: [
+            Row(id: "adblock", symbol: "shield.lefthalf.filled", title: "Block ads and trackers",
+                detail: "uBlock Origin's lists. Agents can turn it off for their own workspace.", control: toggle(Settings.toggle("adblock"))),
+            Row(id: "lists", symbol: "list.bullet.rectangle", title: "Filter lists", detail: adBlockStatus,
+                control: AnyView(Button("Update") {
+                    let task = AdBlock.shared.update(force: true)
+                    adBlockStatus = AdBlock.shared.summary
+                    Task { await task.value; adBlockStatus = AdBlock.shared.summary }
+                }.disabled(!AdBlock.shared.enabled))),
+         ])]
+    }
+
+    /// One group per profile (and per fresh workspace holding in-memory passkeys). Anyone sees sites and users (as
+    /// `agweb passkey list` does); deleting waits for the Mac owner's check.
+    private var passkeyGroups: [Group] {
+        let keys = passkeys.entries()
+        let owners = Set(keys.map(\.group) + Profiles.names.map { "profile \($0)" }).sorted()
+        var groups = [
+            Group(id: "passkeys", symbol: "person.badge.key", title: "Passkeys", rows: [
+                Row(id: "answer", symbol: "key", title: "Answer passkey requests with Agweb's passkeys",
+                    detail: "Each profile's passkeys. Agents sign up and sign in with them with no prompt; they delete only what an agent made. "
+                        + (passkeys.store is KeychainPasskeyStore ? "Kept in your login Keychain." : "This instance runs on its own folder and keeps them in a file there."),
+                    control: toggle(Binding(get: { passkeysOn }, set: { passkeysOn = $0; passkeys.settingChanged() }))),
+            ]),
+            Group(id: "keys", symbol: "key.horizontal", title: "Security keys", rows: [
+                Row(id: "everywhere", symbol: "cable.connector", title: "Use a security key plugged into this Mac",
+                    detail: "For every workspace, or one profile below. You type the PIN and touch the key in the tab; agents never see the PIN. Log: \(KeyLog.file.path)",
+                    control: AnyView(Toggle("", isOn: Binding(get: { keyEverywhere }, set: { keyEverywhere = $0; passkeys.keySettingChanged() }))
+                        .toggleStyle(.switch).labelsHidden().disabled(!passkeysOn))),
+            ]),
+        ]
+        if owners.isEmpty {
+            groups.append(Group(id: "none", symbol: "person.2", title: "Profiles", rows: [
+                Row(id: "none", symbol: "info.circle", title: "None yet", detail: "Profiles appear here once a workspace is opened with -p NAME.", control: AnyView(EmptyView())),
+            ]))
+        }
+        for owner in owners {
+            var rows: [Row] = []
+            if owner.hasPrefix("profile ") {
+                let profile = PasskeyOwner.profile(String(owner.dropFirst("profile ".count)))
+                rows.append(Row(id: "key", symbol: "cable.connector", title: "Use a security key plugged into this Mac",
+                                control: AnyView(Toggle("", isOn: Binding(get: { passkeys.usesKey(profile) }, set: { passkeys.setUsesKey($0, profile) }))
+                                    .toggleStyle(.switch).labelsHidden().disabled(keyEverywhere || !passkeysOn))))
+            }
+            let entries = keys.filter { $0.group == owner }
+            if entries.isEmpty { rows.append(Row(id: "empty", symbol: "person.badge.key", title: "No passkeys", control: AnyView(EmptyView()))) }
+            let date = Date.FormatStyle(date: .abbreviated, time: .omitted)
+            for entry in entries {
+                let user = entry.passkey.userName.isEmpty ? entry.passkey.displayName : entry.passkey.userName
+                rows.append(Row(id: entry.id, symbol: "person.badge.key", title: entry.passkey.rpID,
+                                detail: [user, entry.passkey.byPerson == false ? "made by an agent" : "",
+                                         entry.passkey.lastUsed.map { "used \($0.formatted(date))" } ?? "created \(entry.passkey.created.formatted(date))"]
+                                    .filter { !$0.isEmpty }.joined(separator: " · "),
+                                control: AnyView(Button { deleting = entry } label: { Image(systemName: "trash") }
+                                    .buttonStyle(.borderless).help("Delete this passkey"))))
+            }
+            groups.append(Group(id: owner, symbol: "person.crop.circle", title: owner.prefix(1).uppercased() + owner.dropFirst(), rows: rows))
+        }
+        return groups
     }
 
     /// After the Mac owner's check (Touch ID or the login password).
@@ -127,137 +318,18 @@ struct PasskeySettings: View {
     }
 }
 
-/// The command line tool and the agent skill.
-struct GeneralSettings: View {
-    @State private var skill: [String] = []
-    @State private var cli = ""
-
-    var body: some View {
-        // Redraws when a global setting changes, by an agent too.
-        let _ = ConfigStore.shared.file
-        Form {
-            Section("Command line tool") {
-                LabeledContent(cli) {
-                    Button("Install") { CLIInstaller.runWithAlert(); cli = CLIInstaller.status }
-                }
-                Text("Links agweb into /usr/local/bin.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Agent skill") {
-                ForEach(skill, id: \.self) { Text($0) }
-                Button("Install for Claude Code and Codex") { skill = SkillInstaller.install() }
-            }
-            Section("Workspaces") {
-                Picker("Close unused workspaces and tabs after", selection: Settings.choice("close-unused-days")) {
-                    Text("1 day").tag(1)
-                    Text("3 days").tag(3)
-                    Text("7 days").tag(7)
-                    Text("30 days").tag(30)
-                    Text("Never").tag(0)
-                }
-                Text("Only time agweb is running counts. Your own workspaces and what an agent is working on stay.").font(.caption).foregroundStyle(.secondary)
-                Picker("Unload unused tabs after", selection: Settings.choice("unload-minutes")) {
-                    Text("10 minutes").tag(10)
-                    Text("30 minutes").tag(30)
-                    Text("2 hours").tag(120)
-                    Text("Never").tag(0)
-                }
-                Text("Frees the tab's memory; it reloads when used, losing typed text and scroll position. Sooner when the Mac is short on memory. Never the tab shown, nor one playing sound you can hear.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Pages") {
-                Toggle("Back/Forward cache", isOn: Settings.toggle("back-forward-cache"))
-                Text("Instant Back, but 100 MB or more per page.").font(.caption).foregroundStyle(.secondary)
-                Toggle("Video autoplay", isOn: Settings.toggle("autoplay"))
-                Text("Off, video and sound wait for a click.").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear {
-            cli = CLIInstaller.status
-            skill = SkillInstaller.agents.map { "\($0.name): \(SkillInstaller.status($0.folder))" }
-        }
-        .frame(width: 440)
-        .fixedSize()
+/// The page's title: its symbol in front, as the sections show it.
+private struct PageTitle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 10) { configuration.icon.foregroundStyle(.secondary); configuration.title }
     }
 }
 
-/// Text size, the dashboard and ad blocking.
-struct AppearanceSettings: View {
-    @AppStorage(Settings.showUsage, store: Settings.store) private var showUsage = true
-    @AppStorage(Settings.columns, store: Settings.store) private var columns = 0
-    @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
-    @State private var adBlockStatus = ""
-
-    var body: some View {
-        // Redraws when a global setting changes, by an agent too.
-        let _ = ConfigStore.shared.file
-        Form {
-            Section("Text") {
-                Picker("Text size", selection: $textSize) {
-                    ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                Text("Sidebar and dashboard. ⌘+ and ⌘− zoom a page.").font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Dashboard") {
-                Picker("Columns", selection: $columns) {
-                    Text("Automatic").tag(0)
-                    Divider()
-                    // More than 6 makes tiles too small to read on a laptop screen.
-                    ForEach(1...6, id: \.self) { Text("\($0)").tag($0) }
-                }
-                Toggle("Show CPU and memory", isOn: $showUsage)
-            }
-            Section("Ads and trackers") {
-                Toggle("Block ads and trackers", isOn: Settings.toggle("adblock"))
-                    .onChange(of: ConfigStore.shared.global("adblock")) { adBlockStatus = AdBlock.shared.summary }
-                LabeledContent(adBlockStatus) {
-                    Button("Update") {
-                        let task = AdBlock.shared.update(force: true)
-                        adBlockStatus = AdBlock.shared.summary
-                        Task { await task.value; adBlockStatus = AdBlock.shared.summary }
-                    }
-                    .disabled(!AdBlock.shared.enabled)
-                }
-                Text("uBlock Origin's lists. Agents can turn it off for their own workspace.").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-        .formStyle(.grouped)
-        .onAppear { adBlockStatus = AdBlock.shared.summary }
-        .frame(width: 440)
-        .fixedSize()
-    }
-}
-
+/// Help ▸ Install Command Line Tool and Install Agent Skill.
 @MainActor
-final class SettingsWindow: NSObject {
-    /// Toolbar tabs, as in every macOS app's Settings; the window takes each tab's size and title.
-    private lazy var window: NSWindow = {
-        let tabs = NSTabViewController()
-        tabs.tabStyle = .toolbar
-        for (title, symbol, view) in [("General", "gearshape", AnyView(GeneralSettings())), ("Appearance", "paintbrush", AnyView(AppearanceSettings())),
-                                     ("Passkeys", "person.badge.key", AnyView(PasskeySettings()))] {
-            let host = NSHostingController(rootView: view)
-            host.sizingOptions = .preferredContentSize
-            // The tab controller gives the window the selected tab's view controller title; without one it's "Untitled".
-            host.title = title
-            let item = NSTabViewItem(viewController: host)
-            item.label = title
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
-            tabs.addTabViewItem(item)
-        }
-        let window = NSWindow(contentViewController: tabs)
-        window.title = "General"
-        window.toolbarStyle = .preference
-        window.styleMask = [.titled, .closable]
-        window.isReleasedWhenClosed = false
-        window.center()
-        return window
-    }()
-
-    @objc func show(_ sender: Any?) { window.makeKeyAndOrderFront(nil) }
-
+final class InstallActions: NSObject {
     @objc func installCLI(_ sender: Any?) { CLIInstaller.runWithAlert() }
 
-    /// Help ▸ Install Agent Skill.
     @objc func installSkill(_ sender: Any?) {
         let alert = NSAlert()
         alert.messageText = "Agent Skill"

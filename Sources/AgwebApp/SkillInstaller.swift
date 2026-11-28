@@ -20,8 +20,11 @@ enum SkillInstaller {
             .flatMap { FileManager.default.fileExists(atPath: "\($0)/SKILL.md") ? $0 : nil }
     }
 
+    /// Only a real folder can be one: reading through a link (a dev checkout in ~/Documents) would ask the person
+    /// for access to that folder.
     private static func isOldCopy(_ path: String) -> Bool {
-        (try? String(contentsOfFile: "\(path)/SKILL.md", encoding: .utf8))?.contains(copyMarker) == true
+        guard LinkInstall.state(at: path) == .foreign("a folder") else { return false }
+        return (try? String(contentsOfFile: "\(path)/SKILL.md", encoding: .utf8))?.contains(copyMarker) == true
     }
 
     static func status(_ folder: String) -> String {

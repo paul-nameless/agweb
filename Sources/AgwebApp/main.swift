@@ -4,7 +4,7 @@ import AgwebCore
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let browser = Browser()
-    let settings = SettingsWindow()
+    let installs = InstallActions()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if Agweb.isTestBuild(Agweb.bundleIdentifier) && Agweb.isDefaultRoot {
@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             FileHandle.standardError.write(Data("cannot listen on \(path): \(error)\n".utf8))
             exit(1)
         }
-        NSApp.mainMenu = makeMainMenu(target: browser.mainWindow, settings: settings, about: self)
+        NSApp.mainMenu = makeMainMenu(target: browser.mainWindow, installs: installs, about: self)
         browser.mainWindow.showQuietly()
         launched = true
         pendingURLs.forEach(browser.openFromOutside)
@@ -146,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 @MainActor
-private func makeMainMenu(target: MainWindow, settings: SettingsWindow, about: AppDelegate) -> NSMenu {
+private func makeMainMenu(target: MainWindow, installs: InstallActions, about: AppDelegate) -> NSMenu {
     let main = NSMenu()
     @discardableResult
     func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenu {
@@ -169,7 +169,7 @@ private func makeMainMenu(target: MainWindow, settings: SettingsWindow, about: A
         item("About Agweb", #selector(AppDelegate.showAbout(_:)), "", to: about),
         item("Check for Updates…", #selector(AppDelegate.checkForUpdates(_:)), "", to: about),
         .separator(),
-        item("Settings…", #selector(SettingsWindow.show(_:)), ",", to: settings),
+        item("Settings…", #selector(MainWindow.openSettings(_:)), ",", to: target),
         .separator(),
         item("Hide Agweb", #selector(NSApplication.hide(_:)), "h"),
         item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),
@@ -227,8 +227,8 @@ private func makeMainMenu(target: MainWindow, settings: SettingsWindow, about: A
         item("Show Browser", #selector(NSWindow.makeKeyAndOrderFront(_:)), "0", [.command, .shift], to: target.window),
     ])
     let help = submenu("Help", [
-        item("Install Command Line Tool…", #selector(SettingsWindow.installCLI(_:)), "", to: settings),
-        item("Install Agent Skill…", #selector(SettingsWindow.installSkill(_:)), "", to: settings),
+        item("Install Command Line Tool…", #selector(InstallActions.installCLI(_:)), "", to: installs),
+        item("Install Agent Skill…", #selector(InstallActions.installSkill(_:)), "", to: installs),
     ])
     NSApp.helpMenu = help
     return main

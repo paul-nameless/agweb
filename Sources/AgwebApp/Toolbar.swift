@@ -125,18 +125,18 @@ extension MainWindow: NSToolbarDelegate, NSTextFieldDelegate, NSToolbarItemValid
         }
     }
 
-    /// Mirrors the displayed tab's URL into the field, except while the user is typing in it. The dashboard shows
-    /// no single tab, so it hides the address and the page buttons.
+    /// Mirrors the displayed tab's URL into the field, except while the user is typing in it. The dashboard and
+    /// Settings show no single tab, so they hide the address and the page buttons.
     private func trackDisplayedURL() {
-        let (url, dashboard) = withObservationTracking {
-            (model.displayedTab?.url, model.dashboardOpen)
+        let (url, dashboard, covered) = withObservationTracking {
+            (model.displayedTab?.url, model.dashboardOpen, model.covered)
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.trackDisplayedURL() }
         }
         if urlField.currentEditor() == nil { urlField.stringValue = url ?? "" }
         urlField.isEnabled = model.displayedTab != nil
         for item in window.toolbar?.items ?? [] where [Self.back, Self.forward, Self.reload, Self.address].contains(item.itemIdentifier) {
-            item.isHidden = dashboard
+            item.isHidden = covered
         }
         for item in window.toolbar?.items ?? [] where item.itemIdentifier == Self.usage { item.isHidden = !dashboard }
         closeFindIfStale()

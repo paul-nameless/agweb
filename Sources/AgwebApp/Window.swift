@@ -18,6 +18,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     var urlMinWidth: NSLayoutConstraint?
     var findTabID: Int?
     private lazy var dashboard = NSHostingView(rootView: DashboardView(model: model))
+    /// Made when Settings first open.
+    private var settings: NSHostingView<SettingsPage>?
     let dashboardButton = NSButton()
     /// Tab views in `container`.
     private var hosts = 0
@@ -185,6 +187,26 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     @objc func toggleDashboard(_ sender: Any?) { model.dashboardOpen.toggle() }
 
+    /// Over every tab, as the dashboard; removed, not hidden, for the same reason.
+    func showSettings(_ open: Bool) {
+        guard open else { settings?.removeFromSuperview(); return }
+        let settings = settings ?? NSHostingView(rootView: SettingsPage(model: model))
+        self.settings = settings
+        guard settings.superview == nil else { return }
+        settings.frame = container.bounds
+        settings.autoresizingMask = [.width, .height]
+        container.addSubview(settings, positioned: .above, relativeTo: nil)
+        window.makeFirstResponder(nil)
+    }
+
+    /// ⌘,: the Settings tab, opened or shown again as it was left (section, search). The person's own key, so the
+    /// window comes forward as their click would bring it.
+    @objc func openSettings(_ sender: Any?) {
+        model.openSettings()
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+    }
+
     /// The dashboard as PNG, drawn by AppKit, so it needs no screen recording permission.
     func dashboardPNG() -> Data? {
         guard let rep = dashboard.bitmapImageRepForCachingDisplay(in: dashboard.bounds) else { return nil }
@@ -290,14 +312,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
     }
 
-    /// ⌘W closes the window in front when it isn't this one (Settings, About), as in any Mac app.
+    /// ⌘W closes the window in front when it isn't this one (About), as in any Mac app; the Settings tab closes as any tab.
     @objc func closeTab(_ sender: Any?) {
         if let front = NSApp.keyWindow, front !== window { front.performClose(sender); return }
-        if let tab = model.displayedTab { model.onCloseTab?(tab) } else { window.orderOut(nil) }
+        if model.settingsTab, model.displayedTabID == BrowserModel.settingsID { model.uncover(); model.closeSettings() } else if let tab = model.displayedTab { model.onCloseTab?(tab) } else { window.orderOut(nil) }
     }
 
     @objc func openLocation(_ sender: Any?) {
-        if model.displayedTab == nil { model.onNewTab?(nil) } else { model.dashboardOpen = false; focusAddress() }
+        if model.displayedTab == nil { model.onNewTab?(nil) } else { model.uncover(); focusAddress() }
     }
 
     /// Every tab in sidebar order, across workspaces, wrapping at either end.
@@ -306,18 +328,18 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     /// ⌘1…⌘8 show that tab in sidebar order, ⌘9 the last, as in Safari; the menu item's tag is the number.
     @objc func showTabNumber(_ sender: NSMenuItem) {
-        let tabs = model.workspaces.flatMap(\.tabs)
-        guard let tab = sender.tag == 9 ? tabs.last : tabs.dropFirst(sender.tag - 1).first else { return }
-        model.dashboardOpen = false
-        model.display(tab.id)
+        let tabs = model.tabOrder
+        guard let id = sender.tag == 9 ? tabs.last : tabs.dropFirst(sender.tag - 1).first else { return }
+        model.uncover()
+        model.display(id)
     }
 
     private func stepTab(_ step: Int) {
-        let tabs = model.workspaces.flatMap(\.tabs)
+        let tabs = model.tabOrder
         guard !tabs.isEmpty else { return }
-        let index = tabs.firstIndex { $0.id == model.displayedTabID }.map { ($0 + step + tabs.count) % tabs.count } ?? 0
-        model.dashboardOpen = false
-        model.display(tabs[index].id)
+        let index = tabs.firstIndex { $0 == model.displayedTabID }.map { ($0 + step + tabs.count) % tabs.count } ?? 0
+        model.uncover()
+        model.display(tabs[index])
     }
 
     // The person's, from the toolbar, the menu or a side button: use, like a click in the page.
@@ -338,6 +360,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     @objc func actualSize(_ sender: Any?) { zoom { _ in 1 } }
 
     private func zoom(_ next: (CGFloat) -> CGFloat?) {
+        // The Settings tab zooms its own text, kept for next time.
+        if model.settingsShown {
+            let now = CGFloat(Settings.store.double(forKey: Settings.settingsZoom))
+            if let zoom = next(now), (0.75...2).contains(zoom) { Settings.store.set(Double(zoom), forKey: Settings.settingsZoom) }
+            return
+        }
         guard let webView = model.displayedTab?.webView, let zoom = next(webView.pageZoom) else { return }
         webView.pageZoom = zoom
     }
@@ -351,19 +379,26 @@ struct SidebarView: View {
         // Nothing is selected while the dashboard shows, so clicking even the displayed tab goes back to it. A tap
         // gesture on the rows for that would stop List selecting them.
         List(selection: Binding(get: { model.dashboardOpen ? nil : model.displayedTabID },
-                                set: { if let id = $0 { model.dashboardOpen = false; model.display(id) } })) {
+                                set: { if let id = $0 { model.uncover(); model.display(id) } })) {
+            if model.settingsOnTop {
+                Section { settingsRow }
+            }
             ForEach(model.workspaces) { workspace in
                 Section {
-                    ForEach(workspace.tabs) { tab in
-                        // The person's own workspaces have no agent tab: none of theirs is dimmed.
-                        TabRow(tab: tab, driven: workspace.currentID == nil || tab.id == workspace.currentID, agent: workspace.currentID != nil,
-                               working: workspace.workingTabID == tab.id) { model.onCloseTab?(tab) }
-                            .tag(tab.id)
-                            .contextMenu {
-                                Button("Close Tab") { model.onCloseTab?(tab) }
-                                SoundButton(tab: tab, model: model)
-                                Button("New Tab in \(workspace.name)") { model.onNewTab?(workspace) }
-                            }
+                    ForEach(model.rowIDs(workspace), id: \.self) { id in
+                        if id == BrowserModel.settingsID {
+                            settingsRow
+                        } else if let tab = workspace.tabs.first(where: { $0.id == id }) {
+                            // The person's own workspaces have no agent tab: none of theirs is dimmed.
+                            TabRow(tab: tab, driven: workspace.currentID == nil || tab.id == workspace.currentID, agent: workspace.currentID != nil,
+                                   working: workspace.workingTabID == tab.id) { model.onCloseTab?(tab) }
+                                .tag(tab.id)
+                                .contextMenu {
+                                    Button("Close Tab") { model.onCloseTab?(tab) }
+                                    SoundButton(tab: tab, model: model)
+                                    Button("New Tab in \(workspace.name)") { model.onNewTab?(workspace) }
+                                }
+                        }
                     }
                 } header: {
                     WorkspaceHeader(workspace: workspace, model: model)
@@ -381,6 +416,12 @@ struct SidebarView: View {
                     .help("A separate instance keeping everything in \(Agweb.root.path)")
             }
         }
+    }
+
+    private var settingsRow: some View {
+        SettingsTabRow { model.closeSettings() }
+            .tag(BrowserModel.settingsID)
+            .contextMenu { Button("Close Tab") { model.closeSettings() } }
     }
 }
 
@@ -401,6 +442,24 @@ private struct WorkspaceHeader: View {
             Button("New Tab") { model.onNewTab?(workspace) }
             Button("Close Workspace") { model.onCloseWorkspace?(workspace) }
         }
+    }
+}
+
+/// The Settings tab's row: a tab like the others, with a gear for an icon.
+private struct SettingsTabRow: View {
+    let close: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Label("Settings", systemImage: "gearshape")
+            Spacer(minLength: 0)
+            Button(action: close) { Image(systemName: "xmark").font(.caption2) }
+                .buttonStyle(.borderless)
+                .opacity(hovering ? 1 : 0)
+                .help("Close tab")
+        }
+        .onHover { hovering = $0 }
     }
 }
 

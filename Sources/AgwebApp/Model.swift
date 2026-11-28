@@ -12,6 +12,67 @@ final class BrowserModel {
     var dashboardOpen = false {
         didSet { if dashboardOpen != oldValue { onDashboard?(dashboardOpen) } }
     }
+    /// The Settings tab (⌘,): a row in the sidebar, the person's alone, with native views instead of a page. Shown
+    /// when `displayedTabID` is `settingsID`; ⌘W closes it as any tab.
+    var settingsTab = false
+    static let settingsID = -1
+    var settingsShown: Bool { settingsTab && displayedTabID == Self.settingsID && !dashboardOpen }
+    /// The tab shown before Settings, shown again when they close.
+    @ObservationIgnored var beforeSettings: Int?
+    /// The tab in the window: the displayed one, or the one under the Settings tab (kept loaded, saved as shown).
+    var shownTabID: Int? { displayedTabID == Self.settingsID ? beforeSettings : displayedTabID }
+    var shownTab: Tab? { workspaces.lazy.flatMap(\.tabs).first { $0.id == self.shownTabID } }
+    /// The dashboard or Settings fill the content area: no web page shows.
+    var covered: Bool { dashboardOpen || settingsShown }
+    /// Back to the displayed tab.
+    func uncover() { dashboardOpen = false }
+
+    /// Where the Settings tab sits: where ⌘T's new tab would have gone when it opened, at the end of the displayed tab's
+    /// workspace (after `after`, its last tab then). Nil, or that workspace gone: alone at the top of the sidebar.
+    struct SettingsPlace: Equatable {
+        let workspace: String
+        let after: Int?
+    }
+    var settingsPlace: SettingsPlace?
+    /// ⌘F while Settings show: their search field takes the keyboard.
+    var settingsFind = 0
+
+    func openSettings() {
+        if !settingsTab {
+            settingsPlace = displayedTab.map { SettingsPlace(workspace: $0.workspace.name, after: $0.workspace.tabs.last?.id) }
+        }
+        settingsTab = true
+        // Displayed first: closing the dashboard then never shows the tab underneath for a moment.
+        display(Self.settingsID)
+        dashboardOpen = false
+    }
+
+    func closeSettings() {
+        settingsTab = false
+        guard displayedTabID == Self.settingsID else { return }
+        let tabs = workspaces.flatMap(\.tabs)
+        if let next = tabs.first(where: { $0.id == beforeSettings }) ?? tabs.first {
+            display(next.id, used: false)
+        } else {
+            displayedTabID = nil
+            onDisplay?(Self.settingsID, false)
+        }
+    }
+
+    /// Settings alone at the top of the sidebar: no place, or its workspace closed.
+    var settingsOnTop: Bool { settingsTab && !workspaces.contains { $0.name == settingsPlace?.workspace } }
+
+    /// A workspace's rows in the sidebar, the Settings tab's (`settingsID`) among them where it sits.
+    func rowIDs(_ workspace: Workspace) -> [Int] {
+        var ids = workspace.tabs.map(\.id)
+        guard settingsTab, let place = settingsPlace, place.workspace == workspace.name else { return ids }
+        let index = place.after.flatMap { after in ids.firstIndex(of: after) }.map { $0 + 1 } ?? ids.count
+        ids.insert(Self.settingsID, at: index)
+        return ids
+    }
+
+    /// The sidebar's order, for ⌘1…⌘9 and next/previous tab.
+    var tabOrder: [Int] { (settingsOnTop ? [Self.settingsID] : []) + workspaces.flatMap(rowIDs) }
     /// agweb's processes and their usage, sampled while the dashboard is open with Settings ▸ CPU and memory on.
     var processes: [pid_t: (name: String, usage: Usage)] = [:]
     /// The dashboard's clock for "N s ago", advanced with the usage figures every 5 s.
@@ -28,6 +89,7 @@ final class BrowserModel {
     @ObservationIgnored var onNewWorkspace: ((String, String?) -> String?)?
 
     func display(_ id: Int, used: Bool = true) {
+        if id == Self.settingsID, displayedTabID != id { beforeSettings = displayedTabID }
         displayedTabID = id
         onDisplay?(id, used)
     }
