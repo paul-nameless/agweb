@@ -230,8 +230,7 @@ private func makeMainMenu(target: MainWindow, installs: InstallActions, about: A
         item("Show Browser", #selector(NSWindow.makeKeyAndOrderFront(_:)), "0", [.command, .shift], to: target.window),
     ])
     let help = submenu("Help", [
-        item("Install Command Line Tool…", #selector(InstallActions.installCLI(_:)), "", to: installs),
-        item("Install Agent Skill…", #selector(InstallActions.installSkill(_:)), "", to: installs),
+        item("Install Command Line Tool and Agent Skill…", #selector(InstallActions.install(_:)), "", to: installs),
     ])
     NSApp.helpMenu = help
     return main

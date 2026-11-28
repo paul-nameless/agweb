@@ -30,12 +30,7 @@ Idle tabs are suspended: on my Mac five open pages sit at 0% CPU, where Chrome's
 
 ## Install
 
-Runs on macOS 15.4 or later; macOS 26 or later is recommended, since a few features don't work on 15. Download `Agweb.dmg` from [Releases](../../releases), drag Agweb to Applications and open it. Then:
-
-- Help ▸ Install Command Line Tool
-- Help ▸ Install Agent Skill (for Claude Code and Codex).
-
-Both are links into the app, so they update with it.
+Runs on macOS 15.4 or later; macOS 26 or later is recommended, since a few features don't work on 15. Download `Agweb.dmg` from [Releases](../../releases), drag Agweb to Applications and open it. Then use Help ▸ Install Command Line Tool and Agent Skill (the skill for Claude Code and Codex). Both are links into the app, so they update with it; Settings installs each on its own.
 
 To update, use Agweb ▸ Check for Updates… or `agweb update`. agweb never updates by itself.
 

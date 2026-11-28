@@ -27,20 +27,25 @@ enum CLIInstaller {
         _ = CLILink.install(helper: helper, bundle: Bundle.main.bundlePath)
     }
 
-    /// Help ▸ Install Command Line Tool and Settings: asks before replacing something else, then says what happened.
-    static func runWithAlert() {
+    /// Settings' Install and, with the skill, Help ▸ Install Command Line Tool and Agent Skill: asks before replacing
+    /// something else, then says what happened. The skill only follows a working command: cancelling or a failure
+    /// installs neither.
+    static func runWithAlert(withSkill: Bool = false) {
+        let title = withSkill ? "Command Line Tool and Agent Skill" : "Command Line Tool"
         var replace = false
         if case .foreign(let what) = LinkInstall.state(at: CLILink.path) {
-            guard alert("\(CLILink.path) is \(what), not agweb's. Replace it with a link to this agweb?", buttons: ["Cancel", "Replace"]) == .alertSecondButtonReturn else { return }
+            guard alert(title, "\(CLILink.path) is \(what), not agweb's. Replace it with a link to this agweb?", buttons: ["Cancel", "Replace"]) == .alertSecondButtonReturn else { return }
             replace = true
         }
-        if let result = install(replacingForeign: replace) { alert(result, buttons: ["OK"]) }
+        guard let result = install(replacingForeign: replace) else { return }
+        let skill = withSkill && LinkInstall.state(at: CLILink.path) == .ours(target: helper) ? SkillInstaller.install() : []
+        alert(title, ([result] + skill).joined(separator: "\n"), buttons: ["OK"])
     }
 
     @discardableResult
-    private static func alert(_ text: String, buttons: [String]) -> NSApplication.ModalResponse {
+    private static func alert(_ title: String, _ text: String, buttons: [String]) -> NSApplication.ModalResponse {
         let alert = NSAlert()
-        alert.messageText = "Command Line Tool"
+        alert.messageText = title
         alert.informativeText = text
         // The default button is the safe one.
         buttons.forEach { alert.addButton(withTitle: $0) }

@@ -342,15 +342,8 @@ private struct PageTitle: LabelStyle {
     }
 }
 
-/// Help ▸ Install Command Line Tool and Install Agent Skill.
+/// Help ▸ Install Command Line Tool and Agent Skill: the skill is no use without the command.
 @MainActor
 final class InstallActions: NSObject {
-    @objc func installCLI(_ sender: Any?) { CLIInstaller.runWithAlert() }
-
-    @objc func installSkill(_ sender: Any?) {
-        let alert = NSAlert()
-        alert.messageText = "Agent Skill"
-        alert.informativeText = SkillInstaller.install().joined(separator: "\n")
-        alert.runModal()
-    }
+    @objc func install(_ sender: Any?) { CLIInstaller.runWithAlert(withSkill: true) }
 }

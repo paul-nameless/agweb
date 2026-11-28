@@ -444,7 +444,7 @@ if command == "install-cli" {
     if options["check"] != nil { finish(CLILink.status(helper: helper), ok: true) }
     let outcome = CLILink.install(helper: helper, bundle: app)
     let text = CLILink.describe(outcome, helper: helper)
-    finish(outcome == .noPermission ? text + " Run it with sudo, or use Help ▸ Install Command Line Tool in agweb." : text, ok: outcome == .linked)
+    finish(outcome == .noPermission ? text + " Run it with sudo, or use Help ▸ Install Command Line Tool and Agent Skill in agweb." : text, ok: outcome == .linked)
 }
 
 // Gone: a socket of its own still shared the person's profiles.
