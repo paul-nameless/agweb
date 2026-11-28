@@ -16,14 +16,14 @@ Idle tabs are suspended: on my Mac five open pages sit at 0% CPU, where Chrome's
 - **You can always see it.** The dashboard (⌘D) shows every tab of every agent at once, live, with each agent's last command. And it is always a real window: some sites block headless browsers, and headless leaves you guessing what went wrong.
 - **Many agents at once.** Each agent works in its own workspace with its own tabs, grouped by agent in the sidebar.
 - **Log in once.** A named profile (`-p work`) keeps its logins and is shared by every agent using it, at the same time.
-- **A proxy per profile.** SOCKS5, HTTP or HTTPS: `agweb profile set work proxy socks5://user:password@host:1080`.
-- **Light.** Idle tabs are throttled and then suspended, so open pages cost almost nothing once nobody uses them. Pages a tab left aren't kept for Back, and videos don't play by themselves: one tab that went through four sites holds 49 MB instead of 445, and CNN's front page saves 165 MB. Both can be switched on in Settings or with `agweb settings`.
+- **A proxy per profile.** SOCKS5, HTTP or HTTPS: `agweb -p work config set proxy socks5://user:password@host:1080`.
+- **Light.** Idle tabs are throttled and then suspended, so open pages cost almost nothing once nobody uses them. Pages a tab left aren't kept for Back, and videos don't play by themselves: one tab that went through four sites holds 49 MB instead of 445, and CNN's front page saves 165 MB. Both can be switched on in Settings, or per workspace or profile with `agweb config`.
 - **Acts like a person.** Clicks and keys are native macOS events, and the pointer moves like a hand, so hover menus and drag-and-drop work.
 - **Made for agents.** Snapshots give each element a ref that lasts while it is on the page. `snapshot --diff` and `find` show only what matters, and every action reports what it changed.
 - **Light on context.** `markdown` reads a page without the base64 of inline images (a Google results page drops from 758 KB to 23 KB) and stops at 50 KB with a note saying where; a snapshot stops at 2000 lines.
 - **Passwords stay out of the transcript.** `fill --secret-cmd 'pass show site'` types a secret the agent never sees in replies. 1Password and Bitwarden CLIs work too.
 - **Passkeys.** Agents sign up and sign in with passkeys, no prompt. Each profile keeps its own in your Keychain. They are agweb's alone: for now they can't be exported to Apple Passwords or 1Password, and agweb can't use the passkeys you keep there. A YubiKey or other USB security key works too, for the profiles you switch it on for in Settings: you touch it and type its PIN in a bar in the tab (experimental).
-- **No ads.** Ads and trackers are blocked with uBlock Origin's lists, which agweb downloads every 4 days. An agent testing analytics can turn it off for its own workspace (`agweb -w task adblock off`).
+- **No ads.** Ads and trackers are blocked with uBlock Origin's lists, which agweb downloads every 4 days. An agent testing analytics can turn it off for its own workspace (`agweb -w task config set adblock off`).
 - **Fake camera, mic and location.** `agweb media clip.mp4` plays a file to pages as camera and microphone, and `agweb geolocation 48.85 2.29` sets the position; no prompts, no real devices.
 - **Demo videos.** `video-start` records a tab to MP4, with the pointer and clicks drawn in.
 

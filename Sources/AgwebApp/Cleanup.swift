@@ -14,11 +14,13 @@ import AppKit
 }
 
 extension Browser {
-    /// Closes what agweb has run for Settings.closeUnusedDays (0: never) without using: such a workspace, and in a
+    /// Closes what agweb has run for the close-unused-days setting (0: never) without using: such a workspace, and in a
     /// used one such a tab other than the agent's current one. Leaves alone the person's own workspaces with tabs (no
     /// agent drives them), one running a command, recording or asking the person, and the tab the window shows.
     func closeUnused() {
-        let days = Settings.store.integer(forKey: Settings.closeUnusedDays)
+        // Not while settings.json can't be read: its default (7) may be far shorter than the person's choice.
+        guard ConfigStore.shared.readable else { return }
+        let days = ConfigStore.shared.global("close-unused-days")?.int ?? 7
         guard days > 0 else { return }
         let now = RunningClock.now, limit = Double(days) * 86_400
         let shown = model.displayedTabID

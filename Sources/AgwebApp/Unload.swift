@@ -2,7 +2,7 @@ import AppKit
 import AgwebCore
 import Darwin
 
-/// Tabs nobody used for Settings.unloadIdleMinutes lose their web content process, as Safari and Chrome discard
+/// Tabs nobody used for the unload-minutes setting lose their web content process, as Safari and Chrome discard
 /// background tabs: about 120 MB each on a real site, where WebKit's own suspension keeps the page in memory. The tab
 /// stays where it was with its URL, title and history, and WebKit keeps cookies and storage outside the page's process;
 /// the next command or the person showing it reloads the page, which loses only what the page held in memory.
@@ -31,12 +31,12 @@ extension Browser {
         memoryPressure = pressure
     }
 
-    /// A tab that may lose its page now: idle past the limit, in a workspace that allows it (`unload off` doesn't), not
+    /// A tab that may lose its page now: idle past the limit, in a workspace that allows it (`unload` off doesn't), not
     /// shown, not driven, recorded, asked about, held, capturing, downloading or loading, and neither shown nor heard
     /// playing within the limit.
     private func unloadable(_ tab: Tab, limit: Double, now: Double) -> Bool {
         let workspace = tab.workspace
-        guard !workspace.unloadOff, !workspace.busy, workspace.recorder == nil, !tab.unloaded, tab.pendingURL == nil,
+        guard workspace.unloads, !workspace.busy, workspace.recorder == nil, !tab.unloaded, tab.pendingURL == nil,
               tab.id != model.displayedTabID, !needsVisible(tab), tab.asking == nil, tab.liveCaptures == 0, tab.held.button == nil,
               tab.held.modifiers.isEmpty, !tab.downloading, !tab.webView.isLoading, now - max(tab.usedClock, tab.seenClock) > limit,
               let scheme = tab.webView.url?.scheme, scheme == "http" || scheme == "https" else { return false }
@@ -44,7 +44,7 @@ extension Browser {
     }
 
     func unloadIdle() {
-        let setting = Self.unloadSecondsOverride ?? Double(Settings.store.integer(forKey: Settings.unloadIdleMinutes)) * 60
+        let setting = Self.unloadSecondsOverride ?? Double(ConfigStore.shared.global("unload-minutes")?.int ?? 30) * 60
         guard setting > 0 else { return }
         let limit = pressureUntil > Date() ? min(setting, Self.unloadUnderPressure) : setting
         let now = RunningClock.now

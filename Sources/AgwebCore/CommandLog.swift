@@ -35,7 +35,7 @@ public enum CommandLog {
     }
 
     /// A magic link or OAuth redirect carries its token in the query or fragment; a proxy URL its password
-    /// (`profile set` mistyped, so the CLI didn't take it out).
+    /// (`config set proxy` mistyped, so the CLI didn't take it out).
     static func withoutQuery(_ text: String) -> String {
         guard text.contains("://") else { return text }
         // A password with characters URLComponents refuses.

@@ -572,13 +572,14 @@ check 'blockapi => blocked by adblock \[fetch\]' -w adb requests --filter 'block
 check '^ok$' -w adb --raw eval "() => new Promise(r => { const i = new Image(); i.onload = i.onerror = () => r('ok'); i.src = '/blockme.png' })"
 check '1 more blocked by adblock' -w adb requests --filter blockme
 check '### Blocked by adblock' -w adb requests --static --filter blockme
-check 'ad blocking off in workspace adb' -w adb adblock off
+check 'workspace adb: adblock  *off  *workspace  *ads and trackers load' -w adb config set adblock off
+check 'ad blocking off in workspace adb' -w adb adblock
 check '^loaded$' -w adb --raw eval "() => fetch('/index.html?blockapi').then(() => 'loaded', () => 'blocked')"
 check '^blocked$' -w net --raw eval "() => fetch('/index.html?blockapi').then(() => 'loaded', () => 'blocked')"
-check 'ad blocking on:' -w adb adblock on
+check 'workspace adb: adblock  *on  *default' -w adb config unset adblock
+check 'ad blocking on:' -w adb adblock
 check '^blocked$' -w adb --raw eval "() => fetch('/index.html?blockapi').then(() => 'loaded', () => 'blocked')"
-fails "adblock takes on, off, update" -w adb adblock bogus
-fails "no workspace 'nosuch'" -w nosuch adblock off
+fails "adblock takes update or nothing, not bogus" -w adb adblock bogus
 check "agweb adblock:" help adblock
 check "closed" -w adb close
 check "$dir/dl/saved.html" -w net download '#dl' --filename="$dir/dl/saved.html"
@@ -1087,8 +1088,8 @@ echo "== a tab unused past the limit is unloaded to free memory and reloads when
     check "Unload two" -w idle goto "$b/un2.html"
     check "Page" -w idle eval "() => { sessionStorage.setItem('tok', 'S1'); window.kept = 1 }"
     check "Unload two" -w kept open "$b/un2.html"
-    check "unload off" -w kept unload off
-    check "sound on: this workspace's tabs are heard" -w kept sound on
+    check "workspace kept: unload  *off  *workspace" -w kept config set unload off
+    check "workspace kept: background-audio  *on  *workspace  *hidden tabs are heard" -w kept config set background-audio on
     check "Page" -w kept eval "() => { window.hid = 0; document.addEventListener('visibilitychange', () => { if (document.hidden) hid++ }) }"
     check "Order" -w order open "$b/order.html"
     check "Posted" -w order click '#go'
@@ -1115,8 +1116,8 @@ lanes="$lanes unload"
 lane_pages() {
 echo "== by default Back reloads the page and pages' sound waits for a click"
 b="http://127.0.0.1:$port"
-check "back-forward-cache off: Back and Forward reload" settings
-check "autoplay off: pages' video and sound wait for a click" settings
+check "back-forward-cache  *off  *default  *Back and Forward reload" config
+check "autoplay  *off  *default  *pages' video and sound wait for a click" config
 check "URL: $b/play.html" -w pages open "$b/play.html"
 check '^blocked NotAllowedError$' -w pages --raw eval "() => new Promise(r => { const end = Date.now() + 3000, f = () => document.title != 'play' || Date.now() > end ? r(document.title) : setTimeout(f, 50); f() })"
 check "Page" -w pages click '#b'
@@ -1186,7 +1187,7 @@ check "selftest-shared: beta, gamma" profile list
 # The old names still work.
 check "selftest-shared: beta, gamma" profile-list
 fails "in use by beta, gamma" profile-delete selftest-shared
-check "profile set <name> proxy" help profile-list
+check "profile delete <name>" help profile-list
 # Not `AGWEB_ROOT=... run`: sh keeps an assignment made before a function call.
 out=$(AGWEB_ROOT="$dir/o" "$agweb" profile 2>&1) || fail "the instance on another root failed: $out"
 printf '%s' "$out" | grep -q "no named profiles" || fail "an instance on another root sees this one's profiles: $out"
@@ -1251,36 +1252,36 @@ proxy=$!
 echo "$proxy" >"$dir/proxy.pid"
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q ready "$dir/proxy.log" 2>/dev/null && break; sleep 0.3; done
 grep -q ready "$dir/proxy.log" 2>/dev/null || fail "proxy.py did not start: $(cat "$dir/proxy.err")"
-check "profile selftest-px: proxy socks5://px@127.0.0.1:$sport, password saved" profile set selftest-px proxy "socks5://px@127.0.0.1:$sport" --secret-cmd "echo $pw"
+check "profile selftest-px: proxy  *socks5://px@127.0.0.1:$sport, password saved  *profile" -p selftest-px config set proxy "socks5://px@127.0.0.1:$sport" --secret-cmd "echo $pw"
 check "Title: agweb test" -w px open -p selftest-px "$proxied"
 grep -q "socks5 proxied.agweb.test:$port px" "$dir/proxy.log" || fail "the SOCKS5 proxy did not carry the page with its credentials: $(cat "$dir/proxy.log")"
 check "Title: agweb test" -w pxd open "$u"
 fails "navigation failed" -w pxd goto "$proxied"
 check "Page" -w pxd goto "$u"
-check "profile selftest-hx: proxy http://px@127.0.0.1:$hport, password saved" profile set selftest-hx proxy "http://px:$pw@127.0.0.1:$hport"
+check "profile selftest-hx: proxy  *http://px@127.0.0.1:$hport, password saved" -p selftest-hx config set proxy "http://px:$pw@127.0.0.1:$hport"
 check "Title: agweb test" -w hx open -p selftest-hx "$proxied"
 grep -q "http proxied.agweb.test:$port px" "$dir/proxy.log" || fail "the HTTP proxy did not carry the page with its credentials: $(cat "$dir/proxy.log")"
 check "selftest-px (proxy socks5://px@127.0.0.1:$sport, password saved): px" profile list
 lacks "$pw" profile list
-[ "$(stat -f %Lp "$AGWEB_ROOT/profiles/proxies.json")" = 600 ] || fail "proxies.json is not 0600"
-fails "a proxy password needs a username" profile set selftest-x proxy "socks5://127.0.0.1:$sport" --secret-cmd "echo $pw"
-fails "has a password and --secret-cmd" profile set selftest-x proxy "socks5://px:$pw@127.0.0.1:$sport" --secret-cmd "echo $pw"
-fails "the proxy needs a port" profile set selftest-x proxy "socks5://px:$pw@127.0.0.1"
-fails "unknown key colour; keys: proxy" profile set selftest-x colour red
-fails "a proxy username needs a password" profile set selftest-x proxy "socks5://px@127.0.0.1:$sport"
-fails "no profile selftest-nope" profile set selftest-nope proxy off
+[ "$(stat -f %Lp "$AGWEB_ROOT/settings.json")" = 600 ] || fail "settings.json is not 0600"
+lacks "$pw" -p selftest-px config get proxy
+fails "a proxy password needs a username" -p selftest-x config set proxy "socks5://127.0.0.1:$sport" --secret-cmd "echo $pw"
+fails "has a password and --secret-cmd" -p selftest-x config set proxy "socks5://px:$pw@127.0.0.1:$sport" --secret-cmd "echo $pw"
+fails "the proxy needs a port" -p selftest-x config set proxy "socks5://px:$pw@127.0.0.1"
+fails "a proxy username needs a password" -p selftest-x config set proxy "socks5://px@127.0.0.1:$sport"
+fails "no profile selftest-nope" -p selftest-nope config unset proxy
 # Mistyped, so the CLI can't send the password apart: it sends nothing.
-fails "use: agweb profile set <name> proxy <url>" profile set selftest-x "socks5://px:$pw@127.0.0.1:$sport"
+fails "use: agweb -p NAME config set proxy <url>" -p selftest-x config set "socks5://px:$pw@127.0.0.1:$sport"
 # Fails closed: a refused password and a proxy that is down fail the load and name the proxy (offline, the second
 # would fail anyway).
-check "password saved" profile set selftest-bad proxy "socks5://px:wrong-$pw@127.0.0.1:$sport"
+check "password saved" -p selftest-bad config set proxy "socks5://px:wrong-$pw@127.0.0.1:$sport"
 fails "the proxy asked for a username and password, or refused the saved ones at .*(profile selftest-bad goes through proxy socks5://px@127.0.0.1:$sport)" -w bad open -p selftest-bad "$proxied"
-check "profile selftest-down: proxy socks5://127.0.0.1:$dead$" profile set selftest-down proxy "socks5h://127.0.0.1:$dead"
+check "profile selftest-down: proxy  *socks5://127.0.0.1:$dead  " -p selftest-down config set proxy "socks5h://127.0.0.1:$dead"
 fails "navigation failed: .*(profile selftest-down goes through proxy socks5://127.0.0.1:$dead)" -w down open -p selftest-down "http://example.com/"
 # Loopback skips the proxy, as the help says.
 check "Title: agweb test" -w down goto "$u"
 # Changed after its first open in this run: WebKit would keep the old tunnels, so it waits for the next start.
-check "applies when agweb next starts" profile set selftest-px proxy off
+check "applies when agweb next starts" -p selftest-px config unset proxy
 check "selftest-px (no proxy from agweb's next start; now going through socks5://px@127.0.0.1:$sport): px" profile list
 fails "proxy changed after it was opened in this run" -w px2 open -p selftest-px "$u"
 check "Title: agweb test" -w px goto "$proxied?again"
@@ -1364,22 +1365,45 @@ check '"state":"hidden"' list --json
 check "dashboard hidden" dashboard --hide
 check '"dashboard":false' list --json
 
-echo "== agweb settings: the back/forward cache restores a page with its state, autoplay lets pages start sound; with the cache off, back onto a form's result doesn't send it again"
-# Alone: the switches are every workspace's.
+echo "== config: a workspace's, a profile's and the global values, the narrowest winning; the back/forward cache restores a page with its state, autoplay lets pages start sound; with the cache off, back onto a form's result doesn't send it again"
 b="http://127.0.0.1:$port"
-check "back-forward-cache on: WebKit keeps" settings back-forward-cache on
-check "autoplay on: pages start video and sound" settings autoplay on
-check "URL: $b/play.html" -w pset open "$b/play.html"
+check "Page" -w pset open
+check "workspace pset: back-forward-cache  *on  *workspace  *Back and Forward restore" -w pset config set back-forward-cache on
+check "workspace pset: autoplay  *on  *workspace  *pages start video and sound" -w pset config set autoplay true
+check "URL: $b/play.html" -w pset goto "$b/play.html"
 check '^autoplayed$' -w pset --raw eval "() => new Promise(r => { const end = Date.now() + 3000, f = () => document.title != 'play' || Date.now() > end ? r(document.title) : setTimeout(f, 50); f() })"
 check "Page" -w pset eval "() => { window.kept = 1 }"
 check "Unload one" -w pset goto "$b/un1.html"
 check "URL: $b/play.html" -w pset go-back
 check '^1$' -w pset --raw eval "String(window.kept)"
-check "back-forward-cache off" settings back-forward-cache off
-check "autoplay off" settings autoplay off
-fails "no setting 'bogus'; there are back-forward-cache and autoplay" settings bogus
-fails "autoplay takes on or off, not maybe" settings autoplay maybe
-check "agweb settings:" help settings
+# Everyone else keeps the defaults.
+check "autoplay  *off  *default" config get autoplay --global
+check "workspace pset: back-forward-cache  *off  *default" -w pset config unset back-forward-cache
+check "workspace pset: autoplay  *off  *default" -w pset config unset autoplay
+fails "autoplay takes on or off, not maybe" -w pset config set autoplay maybe
+fails "no setting bogus; settings: adblock, autoplay" -w pset config get bogus
+fails "unload-minutes is set globally (--global) only" -w pset config set unload-minutes 10
+fails "unload-minutes takes 0, 10, 30, 120, not 5" config set unload-minutes 5 --global
+fails "proxy is set per profile (-p NAME) only" -w pset config set proxy socks5://127.0.0.1:1
+fails "use -p NAME or --global, not both" -p selftest-cfg config get adblock --global
+fails "config takes list, get, set or unset, not bogus" config bogus
+fails "no workspace 'nosuch'; start it" -w nosuch config set adblock off
+check "agweb config:" help config
+# Global, then a profile's over it, then a workspace's over both; unset falls back a level.
+check "global: background-audio  *on  *global" -w pset config set background-audio on --global
+check "background-audio  *on  *global" -w pset config get background-audio
+fails "no profile selftest-cfg; see agweb profile list" -p selftest-cfg config set background-audio off
+check "Page" -w cfg open -p selftest-cfg
+check "profile selftest-cfg: background-audio  *off  *profile" -p selftest-cfg config set background-audio off
+check "background-audio  *off  *profile" -w cfg config get background-audio
+check "workspace cfg: background-audio  *on  *workspace" -w cfg config set background-audio on
+check "workspace cfg keeps its workspace's: background-audio  *on" -w cfg config unset background-audio --global
+check "workspace cfg: background-audio  *off  *profile" -w cfg config unset background-audio
+[ "$(stat -f %Lp "$AGWEB_ROOT/settings.json")" = 600 ] || fail "settings.json is not 0600"
+grep -q '"selftest-cfg"' "$AGWEB_ROOT/settings.json" || fail "settings.json has no profile section: $(cat "$AGWEB_ROOT/settings.json")"
+check "closed" -w cfg close
+check "profile selftest-cfg deleted" profile delete selftest-cfg
+grep -q '"selftest-cfg"' "$AGWEB_ROOT/settings.json" && fail "profile delete left its settings in settings.json"
 posts=$(cat "$dir/posts.log" 2>/dev/null | wc -l)
 check "Order" -w pset goto "$b/order.html"
 check "Posted" -w pset click '#go'
@@ -1391,23 +1415,25 @@ check "closed" -w pset close
 
 echo "== an unreadable proxy entry or file loads nothing, and nothing rewrites it"
 # An unreadable entry, or file, loads nothing, loopback included; workspaces still open, and nothing rewrites the file.
-cp "$AGWEB_ROOT/profiles/proxies.json" "$dir/proxies.json"
-/usr/bin/python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["selftest-ur"] = {"kind": "gopher"}; json.dump(d, open(p, "w"))' "$AGWEB_ROOT/profiles/proxies.json"
-fails "profile selftest-ur has an unreadable proxy in profiles/proxies.json" -w ur open -p selftest-ur "$u"
+cp "$AGWEB_ROOT/settings.json" "$dir/settings.json"
+/usr/bin/python3 -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d.setdefault("profiles", {})["selftest-ur"] = {"proxy": {"kind": "gopher"}}; json.dump(d, open(p, "w"))' "$AGWEB_ROOT/settings.json"
+fails "profile selftest-ur has an unreadable proxy in settings.json" -w ur open -p selftest-ur "$u"
 fails "profile selftest-ur has an unreadable proxy" -w ur eval 1
+check "proxy  *unreadable  *profile  *can't be read" -p selftest-ur config get proxy
 check "selftest-ur (proxy unreadable" profile list
 check "workspace ur closed" -w ur close
-echo '{' >"$AGWEB_ROOT/profiles/proxies.json"
-fails "profiles/proxies.json can't be read" -w ur2 open -p selftest-ur2 "$u"
-fails "profiles/proxies.json can't be read" profile set selftest-ur2 proxy off
-[ "$(cat "$AGWEB_ROOT/profiles/proxies.json")" = "{" ] || fail "profile set rewrote an unreadable proxies.json"
+echo '{' >"$AGWEB_ROOT/settings.json"
+fails "settings.json can't be read" -w ur2 open -p selftest-ur2 "$u"
+fails "settings.json can't be read" -p selftest-ur2 config unset proxy
+fails "settings.json can't be read" config set autoplay on --global
+[ "$(cat "$AGWEB_ROOT/settings.json")" = "{" ] || fail "config rewrote an unreadable settings.json"
 check "workspace ur2 closed" -w ur2 close
-cp "$dir/proxies.json" "$AGWEB_ROOT/profiles/proxies.json"
+cp "$dir/settings.json" "$AGWEB_ROOT/settings.json"
 for name in selftest-bad selftest-down selftest-hx selftest-ur selftest-ur2; do
     "$agweb" -w "${name#selftest-}" close >/dev/null 2>&1
     check "profile $name deleted" profile delete "$name"
 done
-grep -q "selftest-bad\|selftest-hx" "$AGWEB_ROOT/profiles/proxies.json" && fail "profile delete left its proxy in proxies.json"
+grep -q "selftest-bad\|selftest-hx" "$AGWEB_ROOT/settings.json" && fail "profile delete left its proxy in settings.json"
 grep -rq -- "$pw" "$AGWEB_ROOT/logs" && fail "the command log holds a proxy password"
 
 echo "== close and quit finish a recording; workspaces and tabs, a named profile, its session cookies and the window frame survive a relaunch"
@@ -1423,7 +1449,7 @@ check "Page" -w beta eval "() => { sessionStorage.setItem('access_token', 'tok2'
 check "index.html?beta" -w beta goto "$u?beta"
 check "Page" -w beta eval "() => { sessionStorage.setItem('access_token', 'tok1'); setTimeout(() => sessionStorage.setItem('late', 'L'), 300) }"
 check "Page" -w eph1 eval "() => { sessionStorage.setItem('fresh', 'F') }"
-check "ad blocking off in workspace eph1" -w eph1 adblock off
+check "workspace eph1: adblock  *off  *workspace" -w eph1 config set adblock off
 sleep 0.5
 check "dashboard shown" dashboard
 # Unused for longer than Settings' limit (7 days of agweb running, by default): the workspace closes, and in a used one

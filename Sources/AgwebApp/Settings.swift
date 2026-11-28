@@ -3,34 +3,32 @@ import AppKit
 import LocalAuthentication
 import SwiftUI
 
-/// UserDefaults keys behind Settings (⌘,).
+/// UserDefaults keys behind Settings (⌘,): the window's own look and passkeys. What agents may change too is in
+/// settings.json (ConfigStore).
 enum Settings {
     /// An instance on its own root (the selftest, a test build) keeps its own settings and window frame, so a test
     /// never changes or deletes the person's.
     static let store: UserDefaults = {
         let store = Agweb.isDefaultRoot ? .standard : UserDefaults(suiteName: Agweb.settingsSuite(root: Agweb.root))!
-        store.register(defaults: [showUsage: true, adBlock: true, passkeys: true, closeUnusedDays: 7, unloadIdleMinutes: 30,
-                                  backForwardCache: false, autoplay: false])
+        store.register(defaults: [showUsage: true, passkeys: true])
         return store
     }()
     static let showUsage = "dashboardShowsUsage"
     /// 0 fits as many as the width allows.
     static let columns = "dashboardColumns"
     static let textSize = "textSize"
-    static let adBlock = "blockAds"
     static let passkeys = "agwebPasskeys"
     /// Named profiles whose passkey requests may use a security key (Passkeys.usesKey); only the person sets them.
     static let securityKeyProfiles = "agwebSecurityKeyProfiles"
     /// Every workspace's, fresh ones included.
     static let securityKeyAll = "agwebSecurityKeyAll"
-    /// Workspaces and tabs unused this many days close by themselves (Cleanup.swift); 0 never.
-    static let closeUnusedDays = "closeUnusedDays"
-    /// Tabs unused this many minutes lose their page's memory and reload when used (Unload.swift); 0 never.
-    static let unloadIdleMinutes = "unloadIdleMinutes"
-    /// Pages a tab left stay in memory for Back (PageSettings.swift); off by default.
-    static let backForwardCache = "backForwardCache"
-    /// Pages may start video and sound without a click (PageSettings.swift); off by default.
-    static let autoplay = "autoplayMedia"
+
+    /// A global setting (Config, in settings.json), as the window's controls change it.
+    @MainActor static func binding<T>(_ name: String, _ read: @escaping (Config.Value?) -> T, _ write: @escaping (T) -> Config.Value) -> Binding<T> {
+        Binding(get: { read(ConfigStore.shared.global(name)) }, set: { try? ConfigStore.shared.set(name, write($0), profile: nil) })
+    }
+    @MainActor static func toggle(_ name: String) -> Binding<Bool> { binding(name, { $0?.bool == true }, { .bool($0) }) }
+    @MainActor static func choice(_ name: String) -> Binding<Int> { binding(name, { $0?.int ?? 0 }, { .int($0) }) }
 }
 
 /// The sidebar's and the dashboard's text; pages have their own zoom (⌘+, ⌘−).
@@ -131,14 +129,12 @@ struct PasskeySettings: View {
 
 /// The command line tool and the agent skill.
 struct GeneralSettings: View {
-    @AppStorage(Settings.closeUnusedDays, store: Settings.store) private var closeUnused = 7
-    @AppStorage(Settings.unloadIdleMinutes, store: Settings.store) private var unloadIdle = 30
-    @AppStorage(Settings.backForwardCache, store: Settings.store) private var backForwardCache = false
-    @AppStorage(Settings.autoplay, store: Settings.store) private var autoplay = false
     @State private var skill: [String] = []
     @State private var cli = ""
 
     var body: some View {
+        // Redraws when a global setting changes, by an agent too.
+        let _ = ConfigStore.shared.file
         Form {
             Section("Command line tool") {
                 LabeledContent(cli) {
@@ -151,7 +147,7 @@ struct GeneralSettings: View {
                 Button("Install for Claude Code and Codex") { skill = SkillInstaller.install() }
             }
             Section("Workspaces") {
-                Picker("Close unused workspaces and tabs after", selection: $closeUnused) {
+                Picker("Close unused workspaces and tabs after", selection: Settings.choice("close-unused-days")) {
                     Text("1 day").tag(1)
                     Text("3 days").tag(3)
                     Text("7 days").tag(7)
@@ -159,7 +155,7 @@ struct GeneralSettings: View {
                     Text("Never").tag(0)
                 }
                 Text("Only time agweb is running counts. Your own workspaces and what an agent is working on stay.").font(.caption).foregroundStyle(.secondary)
-                Picker("Unload unused tabs after", selection: $unloadIdle) {
+                Picker("Unload unused tabs after", selection: Settings.choice("unload-minutes")) {
                     Text("10 minutes").tag(10)
                     Text("30 minutes").tag(30)
                     Text("2 hours").tag(120)
@@ -168,9 +164,9 @@ struct GeneralSettings: View {
                 Text("Frees the tab's memory; it reloads when used, losing typed text and scroll position. Sooner when the Mac is short on memory. Never the tab shown, nor one playing sound you can hear.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Pages") {
-                Toggle("Back/Forward cache", isOn: $backForwardCache)
+                Toggle("Back/Forward cache", isOn: Settings.toggle("back-forward-cache"))
                 Text("Instant Back, but 100 MB or more per page.").font(.caption).foregroundStyle(.secondary)
-                Toggle("Video autoplay", isOn: $autoplay)
+                Toggle("Video autoplay", isOn: Settings.toggle("autoplay"))
                 Text("Off, video and sound wait for a click.").font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -189,10 +185,11 @@ struct AppearanceSettings: View {
     @AppStorage(Settings.showUsage, store: Settings.store) private var showUsage = true
     @AppStorage(Settings.columns, store: Settings.store) private var columns = 0
     @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
-    @AppStorage(Settings.adBlock, store: Settings.store) private var adBlock = true
     @State private var adBlockStatus = ""
 
     var body: some View {
+        // Redraws when a global setting changes, by an agent too.
+        let _ = ConfigStore.shared.file
         Form {
             Section("Text") {
                 Picker("Text size", selection: $textSize) {
@@ -210,15 +207,15 @@ struct AppearanceSettings: View {
                 Toggle("Show CPU and memory", isOn: $showUsage)
             }
             Section("Ads and trackers") {
-                Toggle("Block ads and trackers", isOn: $adBlock)
-                    .onChange(of: adBlock) { AdBlock.shared.settingChanged(); adBlockStatus = AdBlock.shared.summary }
+                Toggle("Block ads and trackers", isOn: Settings.toggle("adblock"))
+                    .onChange(of: ConfigStore.shared.global("adblock")) { adBlockStatus = AdBlock.shared.summary }
                 LabeledContent(adBlockStatus) {
                     Button("Update") {
                         let task = AdBlock.shared.update(force: true)
                         adBlockStatus = AdBlock.shared.summary
                         Task { await task.value; adBlockStatus = AdBlock.shared.summary }
                     }
-                    .disabled(!adBlock)
+                    .disabled(!AdBlock.shared.enabled)
                 }
                 Text("uBlock Origin's lists. Agents can turn it off for their own workspace.").font(.caption).foregroundStyle(.secondary)
             }

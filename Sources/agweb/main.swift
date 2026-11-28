@@ -105,12 +105,6 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
   dashboard [--hide]            show (or hide) every tab at once in the window, as the person's ⌘D does;
                                 --filename=grid.png also saves a picture of it
   profile [list]                named profiles, the workspaces using them and their proxies (never a password)
-  profile set <name> proxy <url>  the profile's pages, fetch, WebSockets and downloads go through socks5://, http:// or
-                                https:// [user[:password]@]host:port; --secret-cmd/--secret-file keep the password out
-                                of your transcript. If the proxy is down or refuses, loads fail, never go direct;
-                                localhost, this Mac's own addresses and WebRTC skip it (a page can learn the real IP).
-                                Set it before the profile's first open in a run, or it applies at agweb's next start
-  profile set <name> proxy off  no proxy
   profile delete <name>         delete a named profile and everything it stored
   passkey [list]                the passkeys agweb holds for this workspace's profile (in memory for a fresh one); a
                                 site's passkey sign-up or sign-in in this workspace uses them with no prompt
@@ -118,21 +112,32 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
   passkey hardware              whether this workspace may use a USB security key (YubiKey), which only the person
                                 turns on (Settings ▸ Passkeys): sign-ups, and sign-ins no agweb passkey answers, then
                                 go to the key; the person touches it and types its PIN in the tab's bar, so ask them
-  adblock [on|off|update]       ads and trackers are blocked with uBlock Origin's lists; off/on: for this workspace
-                                only (Settings switches every workspace); pages opened directly always load
-  unload [on|off]               off: this workspace's tabs are never unloaded (by default one unused 30 minutes,
-                                per Settings, frees its memory and reloads when used), and its current tab keeps
-                                running unseen while the window is open (by default 30 s after a command timers
-                                slow to 1/s, then it freezes; a minimized, hidden or closed window pauses every page)
-  sound [on|off]                on: this workspace's tabs are heard even while hidden or behind the dashboard (by
-                                default muted unless shown); a playing tab one can hear is never unloaded
-  settings [<name> [on|off]]    switches for every workspace's tabs, the same as Settings ▸ General ▸ Pages, open tabs
-                                included (autoplay from each page's next load); with no name, each one's value. They
-                                affect other agents' tabs too.
-                                back-forward-cache (off): Back and Forward reload the page; on keeps the pages a tab
-                                left in memory (often 100 MB or more each) and restores them instantly.
-                                autoplay (off): pages' video and sound wait for a click (agweb click counts); on lets
-                                pages start them by themselves. A workspace with media set always may
+  adblock [update]              the ad and tracker lists (uBlock Origin's) and how many rules they hold; update
+                                fetches them now. On or off: config set adblock
+  config [list]                 every setting, its value for this workspace and where it comes from (workspace,
+                                profile, global, default) with what it does: adblock, autoplay, back-forward-cache,
+                                background-audio, unload, unload-minutes, close-unused-days, proxy
+  config get <key>              one setting
+  config set <key> <value>      for this workspace (kept across restarts); -p NAME: for that named profile, every
+                                workspace on it; --global: for everyone, every agent's workspaces too, so only when the
+                                person asks. A narrower level wins: workspace, then profile, then global, then default
+  config unset <key>            drop this level's value (-p NAME, --global as for set), so the next one applies
+  config set unload off         this workspace's tabs are never unloaded (by default one unused unload-minutes frees
+                                its memory and reloads when used), and its current tab keeps running unseen while the
+                                window is open (by default 30 s after a command timers slow to 1/s, then it freezes; a
+                                minimized, hidden or closed window pauses every page)
+  config set background-audio on  its tabs are heard even while hidden or behind the dashboard (by default muted
+                                unless shown); a playing tab one can hear is never unloaded
+  config set autoplay on        pages start video and sound by themselves (by default they wait for a click; agweb
+                                click counts); from each page's next load. A workspace with media set always may
+  config set back-forward-cache on  Back and Forward restore pages kept in memory (often 100 MB or more each); by
+                                default they reload the page, losing its state
+  config set proxy <url> -p NAME  the profile's pages, fetch, WebSockets and downloads go through socks5://, http:// or
+                                https:// [user[:password]@]host:port; --secret-cmd/--secret-file keep the password out
+                                of your transcript. If the proxy is down or refuses, loads fail, never go direct;
+                                localhost, this Mac's own addresses and WebRTC skip it (a page can learn the real IP).
+                                Set it before the profile's first open in a run, or it applies at agweb's next start;
+                                config unset proxy: none
   install-cli [--check]         link /usr/local/bin/agweb to this app's CLI (also Help menu); --check says what is there
   install-skill [--check]       link the agent skill for Claude Code and Codex to this app's (also Help menu)
   update [--check]              install the latest release from GitHub and restart, every workspace reopening
@@ -166,7 +171,7 @@ var positional: [String] = []
 var input = Array(CommandLine.arguments.dropFirst())[...]
 // --headed and --browser are accepted for playwright-cli habits; agweb is always headed WebKit.
 let flags: Set = ["js", "help", "instant", "headed", "full-page", "full-resolution", "submit", "raw", "json", "static", "clear", "hide", "diff",
-                  "httpOnly", "secure", "gone", "load", "single-page", "check", "all", "enabled", "version", "force"]
+                  "httpOnly", "secure", "gone", "load", "single-page", "check", "all", "enabled", "version", "force", "global"]
 let valued: Set = ["profile", "workspace", "max-idle", "filename", "size", "filter", "status", "body", "content-type",
                    "header", "domain", "path", "expires", "sameSite", "style", "description", "duration", "browser", "text", "url",
                    "timeout", "color-scheme", "device", "format", "download-dir", "secret-cmd", "secret-file", "max-results", "camera", "mic", "accuracy",
@@ -312,14 +317,15 @@ func secret(command: String?, file: String?) -> String {
     return value
 }
 
-let settingProxy = command == "profile" && args.first == "set" && args.count == 4 && args[2] == "proxy" && args[3] != "off"
+if command == "config", args.count == 3, args[0] == "set", args[1] == "proxy", args[2] == "off" { fail("use: agweb -p NAME config unset proxy") }
+let settingProxy = command == "config" && args.count == 3 && args[0] == "set" && args[1] == "proxy"
 let basicAuth = options["basic-auth"] != nil
 if basicAuth, !["open", "goto"].contains(command) || args.isEmpty { fail("--basic-auth works with open <url> and goto <url>") }
 if options["header"] != nil, command != "route", !["open", "goto"].contains(command) || args.isEmpty { fail("--header works with open <url>, goto <url> and route") }
 if options["secret-cmd"] != nil || options["secret-file"] != nil {
     let command = options.removeValue(forKey: "secret-cmd"), file = options.removeValue(forKey: "secret-file")
     guard positional.first == "fill" || settingProxy || basicAuth else {
-        fail("--secret-cmd and --secret-file work with fill, open/goto --basic-auth and profile set <name> proxy <url>")
+        fail("--secret-cmd and --secret-file work with fill, open/goto --basic-auth and config set proxy <url>")
     }
     guard command == nil || file == nil else { fail("use --secret-cmd or --secret-file, not both") }
     if settingProxy {
@@ -347,7 +353,7 @@ if let auth = options["basic-auth"] {
 // The password travels as an option, never in the arguments, which the app's command log keeps.
 if settingProxy {
     var spec: ProxySpec
-    do { spec = try ProxySpec.parse(args[3]) } catch { fail("\(error)") }
+    do { spec = try ProxySpec.parse(args[2]) } catch { fail("\(error)") }
     if let inline = spec.password {
         guard options["proxy-password"] == nil else { fail("the proxy URL has a password and --secret-cmd/--secret-file gives another; use one") }
         options["proxy-password"] = inline
@@ -356,10 +362,10 @@ if settingProxy {
     spec.password = options["proxy-password"]
     do { try spec.validate() } catch { fail("\(error)") }
     spec.password = nil
-    args[3] = spec.description
-} else if command == "profile", args.contains(where: { $0.contains("://") && $0.contains("@") }) {
+    args[2] = spec.description
+} else if command == "config" || command == "profile", args.contains(where: { $0.contains("://") && $0.contains("@") }) {
     // Mistyped: the app's reply or its command log would show the password.
-    fail("use: agweb profile set <name> proxy <url> (the URL's password stays out of every reply)")
+    fail("use: agweb -p NAME config set proxy <url> (the URL's password stays out of every reply)")
 }
 
 let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")

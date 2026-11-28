@@ -34,7 +34,7 @@ public struct ProxySpec: Codable, Equatable, Sendable, CustomStringConvertible {
         return spec
     }
 
-    /// Also run on what profiles/proxies.json holds. Not `complete`: the password may still come from --secret-cmd.
+    /// Also run on what settings.json holds. Not `complete`: the password may still come from --secret-cmd.
     public func validate(complete: Bool = true) throws {
         guard !host.isEmpty, !host.contains(where: { $0.isWhitespace || "/@[]".contains($0) }) else {
             throw Failure("the proxy's host isn't valid")

@@ -11,9 +11,10 @@ struct SavedWorkspaces: Codable {
         var profile: String?
         var current: Int?
         var tabs: [Tab]
-        /// `agweb -w NAME adblock off`; nil when it blocks.
+        /// Workspace.config, toggles only (the workspace level has no other kind); nil when empty.
+        var config: [String: Bool]?
+        // Delete after 2026-12-28: agweb 0.9's adblock off, unload off and sound on, read into config.
         var adBlockOff: Bool?
-        /// `unload off` and `sound on`; nil at the default.
         var unloadOff: Bool?
         var soundOn: Bool?
         /// Workspace.lastUsed; nil in files from before it was kept, read as the launch time.
@@ -67,8 +68,8 @@ extension Browser {
                                                        session: workspace.profile == nil || $0.session.isEmpty ? nil : $0.session,
                                                        lastUsed: $0.lastUsed, usedClock: $0.usedClock,
                                                        thumbnail: workspace.profile == nil ? nil : $0.thumbnailName) },
-                      adBlockOff: workspace.adBlockOff ? true : nil, unloadOff: workspace.unloadOff ? true : nil,
-                      soundOn: workspace.soundOn ? true : nil, lastUsed: workspace.lastUsed, usedClock: workspace.usedClock)
+                      config: workspace.config.isEmpty ? nil : workspace.config.compactMapValues(\.bool),
+                      lastUsed: workspace.lastUsed, usedClock: workspace.usedClock)
             },
             displayed: displayed?.workspace.name, displayedIndex: displayed.flatMap { tab in tab.workspace.tabs.firstIndex { $0 === tab } },
             dashboard: model.dashboardOpen ? true : nil, clock: RunningClock.now)
@@ -90,9 +91,11 @@ extension Browser {
         RunningClock.start(from: state.clock ?? 0)
         for saved in state.workspaces where !model.workspaces.contains(where: { $0.name == saved.name }) {
             guard let workspace = try? existingOrNewWorkspace(named: saved.name, profile: saved.profile) else { continue }
-            workspace.adBlockOff = saved.adBlockOff == true
-            workspace.unloadOff = saved.unloadOff == true
-            workspace.soundOn = saved.soundOn == true
+            workspace.config = (saved.config ?? [:]).mapValues { .bool($0) }
+            // Delete after 2026-12-28, with the fields.
+            if saved.adBlockOff == true { workspace.config["adblock"] = .bool(false) }
+            if saved.unloadOff == true { workspace.config["unload"] = .bool(false) }
+            if saved.soundOn == true { workspace.config["background-audio"] = .bool(true) }
             for savedTab in saved.tabs {
                 let url = URL(string: savedTab.url).flatMap { $0.absoluteString == "about:blank" ? nil : $0 }
                 let seeds = workspace.profile == nil ? [:] : savedTab.session ?? [:]

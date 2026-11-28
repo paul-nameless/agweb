@@ -94,14 +94,9 @@ final class Workspace: Identifiable {
     /// What `dialog-accept <text>` answers prompt() with; nil answers with the prompt's default.
     @ObservationIgnored var promptText: String?
     @ObservationIgnored var recorder: Recorder?
-    /// `agweb -w NAME adblock off`: this workspace loads everything until it turns it back on; kept across restarts.
-    @ObservationIgnored var adBlockOff = false
-    /// `agweb -w NAME unload off`: its tabs keep their pages however long they sit unused, and its current tab keeps
-    /// running unseen (Visibility.swift); kept across restarts.
-    @ObservationIgnored var unloadOff = false
-    /// `agweb -w NAME sound on`: its tabs are heard while hidden too (music behind other tabs or the dashboard); an
-    /// agent's tabs are otherwise muted while hidden. Kept across restarts.
-    @ObservationIgnored var soundOn = false
+    /// `agweb -w NAME config set`: its own settings (Config), over its profile's and the global ones; kept across
+    /// restarts (ConfigStore.swift reads them).
+    @ObservationIgnored var config: [String: Config.Value] = [:]
     /// What the agent's pages copied, or `clipboard-set` gave; never the person's clipboard (ClipboardRouting.swift).
     @ObservationIgnored var clipboard: Clip?
     @ObservationIgnored let dataStore: WKWebsiteDataStore
@@ -114,12 +109,9 @@ final class Workspace: Identifiable {
         didSet {
             guard media.isEmpty != oldValue.isEmpty else { return }
             installScripts()
-            for tab in tabs { PageSettings.apply(to: tab.webView.configuration.preferences, autoplay: autoplays) }
+            for tab in tabs { PageSettings.apply(tab) }
         }
     }
-    /// Pages may start media without a click: the setting, or a fake camera or mic, whose shim starts its AudioContext
-    /// and pages show its stream after an await, past any click (with autoplay off the mic was silent, the preview black).
-    var autoplays: Bool { PageSettings.autoplay || !media.isEmpty }
     /// `agweb geolocation`: the position navigator.geolocation answers with (FakeDevices).
     @ObservationIgnored var geolocation: Geolocation? { didSet { if (geolocation == nil) != (oldValue == nil) { installScripts() } } }
     /// Fake devices' ids are hashed with it: the same for a named profile, as Safari keeps them per site.
@@ -249,7 +241,7 @@ final class Workspace: Identifiable {
         // and suspends the process; any command wakes it in milliseconds.
         config.preferences.inactiveSchedulingPolicy = .suspend
         // Back/forward cache and autoplay, per Settings (PageSettings.swift).
-        PageSettings.configure(config, autoplay: autoplays)
+        PageSettings.configure(config, for: self)
         // A page reading the clipboard (navigator.clipboard.read*) would pop up WebKit's Paste menu at the real
         // pointer; with requests off the read fails at once with NotAllowedError. Private feature flag.
         let setFeature = NSSelectorFromString("_setEnabled:forFeature:")
@@ -314,25 +306,16 @@ enum Profiles {
         case direct, proxy(ProxySpec), unreadable
     }
 
-    private static let proxiesFile = Agweb.profilesFolder.appendingPathComponent("proxies.json")
     /// The route each profile's store got when first made in this run, kept after a delete. WebKit keeps a store's
     /// connections, tunnels through the old proxy included, after its proxy changes and after its workspaces close, so
     /// a proxy changed in a run waits for the next start; new workspaces on that profile are refused meanwhile.
     private static var live: [String: Route] = [:]
 
+    /// The `proxy` setting in settings.json (ConfigStore).
     static func savedRoute(_ name: String) -> Route {
-        guard FileManager.default.fileExists(atPath: proxiesFile.path) else { return .direct }
-        guard let data = try? Data(contentsOf: proxiesFile), let entries = ProxyRegistry.entries(data) else { return .unreadable }
-        switch entries[name] {
-        case nil: return .direct
-        case .proxy(let spec)?: return .proxy(spec)
-        case .unreadable?: return .unreadable
-        }
-    }
-
-    private static var proxiesFileReadable: Bool {
-        guard FileManager.default.fileExists(atPath: proxiesFile.path) else { return true }
-        return (try? Data(contentsOf: proxiesFile)).flatMap(ProxyRegistry.entries) != nil
+        guard let file = ConfigStore.shared.file, !file.unreadableProxies.contains(name) else { return .unreadable }
+        if case .proxy(let spec)? = file.profiles[name]?["proxy"] { return .proxy(spec) }
+        return .direct
     }
 
     /// Network.framework's: failover stays off, so a proxy that is down or refuses fails the load instead of going direct.
@@ -353,8 +336,8 @@ enum Profiles {
         if savedRoute(name) != .unreadable {
             return "profile \(name)'s proxy couldn't be read when it was opened in this run, so it loads nothing until agweb next starts"
         }
-        return proxiesFileReadable ? "profile \(name) has an unreadable proxy in profiles/proxies.json; fix it or agweb profile set \(name) proxy off"
-            : ProxyRegistry.unreadableFile
+        return ConfigStore.shared.readable ? "profile \(name) has an unreadable proxy in settings.json; fix it or agweb -p \(name) config unset proxy"
+            : ConfigStore.shared.problem
     }
 
     /// Whether the profile's pages go through a proxy in this run.
@@ -395,7 +378,7 @@ enum Profiles {
         var note: String? = switch saved {
         case .direct: nil
         case .proxy(let spec): "proxy \(spec)" + (spec.password == nil ? "" : ", password saved")
-        case .unreadable: proxiesFileReadable ? "proxy unreadable in profiles/proxies.json, so it loads nothing" : "profiles/proxies.json unreadable, so it loads nothing"
+        case .unreadable: ConfigStore.shared.readable ? "proxy unreadable in settings.json, so it loads nothing" : "unreadable settings, so it loads nothing: \(ConfigStore.shared.problem)"
         }
         if let route = live[name], route != saved {
             note = (note ?? "no proxy") + " from agweb's next start; now \(describe(route))"
@@ -403,18 +386,17 @@ enum Profiles {
         return note
     }
 
-    /// Saves the profile's proxy (nil: none), registering a new name. When the profile was opened in this run, the
-    /// change waits for the next start: then the route it keeps meanwhile.
-    static func setProxy(_ name: String, _ spec: ProxySpec?) throws -> String? {
+    /// Saves one of the profile's settings (nil: removes it), registering a new name. For its proxy, when the profile
+    /// was opened in this run the change waits for the next start: then the route it keeps meanwhile.
+    static func setConfig(_ name: String, _ key: String, _ value: Config.Value?) throws -> String? {
         try locked {
-            let data = FileManager.default.fileExists(atPath: proxiesFile.path) ? try Data(contentsOf: proxiesFile) : nil
-            // The proxy first: a name registered without it would load direct.
-            try writePrivately(try ProxyRegistry.setting(name, to: spec, in: data), to: proxiesFile)
+            // The setting first: a name registered without its proxy would load direct.
+            try ConfigStore.shared.set(key, value, profile: name)
             guard update({ $0.contains(name) ? $0 : $0 + [name] }) else {
-                throw Failure("profiles/profiles.json can't be read, so \(name) isn't registered; its proxy is saved")
+                throw Failure("profiles/profiles.json can't be read, so \(name) isn't registered; its \(key) is saved")
             }
         }
-        guard let route = live[name], route != savedRoute(name) else { return nil }
+        guard key == "proxy", let route = live[name], route != savedRoute(name) else { return nil }
         return describe(route)
     }
 
@@ -473,10 +455,7 @@ enum Profiles {
         try? FileManager.default.removeItem(at: inUseFile(name))
         locked {
             _ = update { $0.filter { $0 != name } }
-            // An unreadable file stays as it is; it already keeps every profile from loading.
-            if let data = try? Data(contentsOf: proxiesFile), let without = try? ProxyRegistry.setting(name, to: nil, in: data) {
-                try? writePrivately(without, to: proxiesFile)
-            }
+            ConfigStore.shared.remove(profile: name)
         }
     }
 
@@ -586,7 +565,7 @@ enum Profiles {
         return (try? writePrivately(data, to: file)) != nil
     }
 
-    /// Created 0600 before anything is written (proxies.json holds passwords), then renamed over the file.
+    /// Created 0600 before anything is written, then renamed over the file.
     private static func writePrivately(_ data: Data, to url: URL) throws {
         let temporary = url.path + ".tmp"
         unlink(temporary)
@@ -661,6 +640,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored var liveCaptures = 0
     /// What setMuted last set; observed for the Mute/Unmute item in the tab's menu.
     private(set) var isMuted = false
+    /// What PageSettings last gave its preferences.
+    @ObservationIgnored var pageSettings: (backForwardCache: Bool, autoplay: Bool)?
     /// The person's Mute Tab (false) or Unmute Tab (true, heard even hidden) from the tab's menu, over the
     /// workspace's rule; nil follows it. For this run only.
     var personSound: Bool?
@@ -1213,8 +1194,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         if navigationAction.targetFrame?.isMainFrame == true {
             // Back or forward onto a form's result whose page is gone would send the form again (an order placed twice):
             // the tab lost its process, or WebKit keeps no pages for Back (PageSettings.swift).
-            if navigationAction.navigationType == .formResubmitted, lostPages || !PageSettings.backForwardCache, !resubmitAllowed {
-                let why = lostPages ? "gone since the tab was unloaded or crashed" : "not kept for Back (agweb settings back-forward-cache is off)"
+            if navigationAction.navigationType == .formResubmitted, lostPages || !workspace.keepsBackForward, !resubmitAllowed {
+                let why = lostPages ? "gone since the tab was unloaded or crashed" : "not kept for Back (the back-forward-cache setting is off; agweb config)"
                 events.append("agweb did not send the form again: that history entry is a form's result, \(why), so go-back stops there; goto the page you want (agweb history lists them), or fill and submit the form again")
                 return decisionHandler(.cancel)
             }

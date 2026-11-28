@@ -9,7 +9,7 @@ import WebKit
 // visibilitychange). The displayed tab counts only while some of the window can be seen (a second display counts):
 // covered by another app's window, minimized or on another Space, nobody sees it, so it is hidden and WebKit
 // throttles and later suspends it like any other, but stays unmuted: the person's music goes on behind another app.
-// A workspace with `unload off` keeps its current tab shown, muted, for pages that work on their own (a game bot, a call).
+// A workspace with `unload` off keeps its current tab shown, muted, for pages that work on their own (a game bot, a call).
 extension Browser {
     static let awakeAfterCommand = Double(ProcessInfo.processInfo.environment["AGWEB_AWAKE_SECONDS"] ?? "") ?? 30
 
@@ -22,8 +22,8 @@ extension Browser {
         return workspace.busy || workspace.recorder != nil || holding || tab.awakeUntil > Date()
     }
 
-    /// `unload off`: the workspace's current tab keeps running unseen, for pages that work on their own.
-    func keptRunning(_ tab: Tab) -> Bool { tab.workspace.unloadOff && tab.workspace.currentID == tab.id }
+    /// `unload` off: the workspace's current tab keeps running unseen, for pages that work on their own.
+    func keptRunning(_ tab: Tab) -> Bool { !tab.workspace.unloads && tab.workspace.currentID == tab.id }
 
     /// A tab using the fake camera or mic stays awake too, as a capturing page does in Safari: hidden, its frames would
     /// slow to about one a second and its process would be suspended. Muted while nothing else needs it shown.
@@ -60,7 +60,7 @@ extension Browser {
         await tab.settle()
     }
 
-    /// Hidden agent tabs are muted too, unless their workspace has `sound on`: a page playing audio holds its process in
+    /// Hidden agent tabs are muted too, unless their workspace has `background-audio` on: a page playing audio holds its process in
     /// the foreground, so it would never be suspended. The person's own tabs keep playing, as in any browser.
     private func setHidden(_ tab: Tab, _ hidden: Bool) {
         guard mainWindow.isHidden(tab.webView) != hidden else { return }
@@ -86,11 +86,11 @@ extension Browser {
     }
 
     /// As the person set it from the tab's menu; else an agent's tab is muted while `quiet` (hidden, or awake only to
-    /// capture) unless its workspace has `sound on`. The person's own workspaces have no agent's current tab.
+    /// capture) unless its workspace has `background-audio` on. The person's own workspaces have no agent's current tab.
     private func updateMute(_ tab: Tab, quiet: Bool) {
         let workspace = tab.workspace
         let persons = workspace.currentID == nil || workspace.name == Self.userWorkspace
-        tab.setMuted(tab.personSound.map { !$0 } ?? (quiet && !persons && !workspace.soundOn))
+        tab.setMuted(tab.personSound.map { !$0 } ?? (quiet && !persons && !workspace.backgroundAudio))
     }
 
     /// Shown in the window, whether or not anyone can see the window.

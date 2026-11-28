@@ -23,9 +23,10 @@ agweb -w fix-login close # when done; otherwise the workspace reopens after a re
 - Pass `-w` on every call or `export AGWEB_WORKSPACE=fix-login`; in zsh a function `a() { agweb -w fix-login "$@"; }` works, a variable holding `agweb -w fix-login` doesn't.
 - `update`, `quit` and `close-all` hit every agent: only when the person asks.
 - `goto`, `go-back` and `reload` wait for the page; after `goto`, Events say `redirected` on a login or SSO bounce.
-- A tab left unused for 30 minutes (Settings) is unloaded to free memory; your next command reloads it, and Events say so: cookies, storage and history stay, but typed text, scroll position and the app's in-memory state are gone, so take a new snapshot. `agweb -w NAME unload off` keeps your workspace's pages loaded and its current tab running unseen (a page working on its own, like a game bot or a call; otherwise it slows 30 s after your last command and then freezes). A minimized, hidden or closed window still pauses it.
-- `go-back` and `go-forward` reload the page (pages a tab left aren't kept in memory), so its typed text and state are gone; onto a form's result they stop instead of sending the form again. Pages' video and sound don't start by themselves: `click` the play button (`eval` of `play()` works too); a workspace with `media` set is exempt. `agweb settings` shows both switches; `agweb settings back-forward-cache on` or `autoplay on` changes them for every agent's tabs, so only when the task needs it.
-- Your tabs are muted unless shown; `agweb -w NAME sound on` lets them be heard behind other tabs (music), and a tab playing aloud is never unloaded.
+- A tab left unused for 30 minutes (Settings) is unloaded to free memory; your next command reloads it, and Events say so: cookies, storage and history stay, but typed text, scroll position and the app's in-memory state are gone, so take a new snapshot. `agweb -w NAME config set unload off` keeps your workspace's pages loaded and its current tab running unseen (a page working on its own, like a game bot or a call; otherwise it slows 30 s after your last command and then freezes). A minimized, hidden or closed window still pauses it.
+- `go-back` and `go-forward` reload the page (pages a tab left aren't kept in memory), so its typed text and state are gone; onto a form's result they stop instead of sending the form again. Pages' video and sound don't start by themselves: `click` the play button (`eval` of `play()` works too); a workspace with `media` set is exempt. `config set back-forward-cache on` or `config set autoplay on` changes that for your workspace.
+- Your tabs are muted unless shown; `agweb -w NAME config set background-audio on` lets them be heard behind other tabs (music), and a tab playing aloud is never unloaded.
+- `agweb -w NAME config` lists every setting, its value for your workspace and where it comes from. `config set <key> <value>` is for your workspace and is kept across restarts; with `-p NAME` it is for every workspace on that profile, and with `--global` for every agent's, so those only when the person asks. `config unset <key>` goes back to the next level's value.
 - If Events say `the tab moved since your last command`, or `go-back` lands somewhere unexpected, `agweb history` shows the tab's entries (`-1` is where `go-back` goes).
 - Keep stderr: errors say why and exit 1. Never `2>/dev/null`; chain dependent steps with `&&`, not `;`.
 - Actions wait up to 5 s for their target to be visible and enabled (`--timeout=MS`, 0 to skip), so no `wait` before a `click`; `wait` for anything slower, `wait <target> --enabled` for a disabled button.
@@ -57,7 +58,7 @@ HTTP Basic or Digest login (the reply's Note says `HTTP 401: … asks for a Basi
 
 A page that needs a request header: `goto URL --header 'x-tenant-id: 42'` (also `open`; that page load only).
 
-Proxy: `agweb profile set work proxy socks5://user@host:1080 --secret-cmd 'pass show proxy'` (or `http://`, `https://`; `off` removes it). Set it before the profile's first `open`, or it waits for agweb's restart (the person's call). Nothing goes direct, but WebRTC leaks the real IP.
+Proxy: `agweb -p work config set proxy socks5://user@host:1080 --secret-cmd 'pass show proxy'` (or `http://`, `https://`; `config unset proxy` removes it). Set it before the profile's first `open`, or it waits for agweb's restart (the person's call). Nothing goes direct, but WebRTC leaks the real IP.
 
 Passkeys: a site's passkey sign-up or sign-in button works with no prompt (Events: `passkey created for ...`). They are agweb's own, per profile: use `-p` for an account you'll come back to (a fresh workspace's go at `close`). agweb can't use the person's Apple Passwords or 1Password passkeys: for an account that has only those, `ask` the person to sign in, then add an agweb passkey in the account's security settings. `agweb -w task passkey list` lists the profile's passkeys; `passkey delete <id>` deletes one an agent made. Security keys: where the person switched them on (Settings; `agweb -w task passkey hardware` says whether), a sign-up and a sign-in no agweb passkey answers go to the YubiKey plugged into the Mac, and the person touches it and types its PIN in a bar in the tab, which you never see. So `ask` them first, then click the site's button and `wait`; Events show `security key: waiting for the person to touch it` and then `signed in to ... with the security key`. Only the person turns this on.
 
@@ -146,7 +147,7 @@ agweb -w t screenshot --filename=bug.png # then look at it; screenshot e5 for on
 agweb -w t highlight e5 # outline it for the person; --hide clears
 ```
 
-Ads and trackers are blocked, so analytics, error reporting (Sentry, Datadog) and ad calls fail and `requests` marks them "blocked by adblock". Testing those: `agweb -w t adblock off`, then `reload`.
+Ads and trackers are blocked, so analytics, error reporting (Sentry, Datadog) and ad calls fail and `requests` marks them "blocked by adblock". Testing those: `agweb -w t config set adblock off`, then `reload`.
 
 **Mocking an API.**
 

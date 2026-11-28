@@ -35,8 +35,6 @@ final class Browser {
     /// The tab the person last saw in the window (Visibility.swift).
     weak var shownTab: Tab?
     let usageSampler = UsageSampler()
-    /// What open tabs were last given (PageSettings.swift).
-    var appliedPageSettings = (backForwardCache: PageSettings.backForwardCache, autoplay: PageSettings.autoplay)
 
     /// Tabs a person opens from the window, when no agent tab is displayed, live in this workspace.
     static let userWorkspace = "user"
@@ -71,10 +69,8 @@ final class Browser {
             MainActor.assumeIsolated { self?.releaseSecureInput() }
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.releaseSecureInput() } }
         }
-        // Settings ▸ General ▸ Pages reaches open tabs at once.
-        NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: Settings.store, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyPageSettings() }
-        }
+        // `config set` and the Settings window reach open tabs at once.
+        ConfigStore.shared.onChange = { [weak self] in self?.configChanged() }
         model.onCloseTab = { [weak self] tab in self?.closeTab(tab) }
         model.onSound = { [weak self] tab, heard in
             guard let self else { return }
@@ -159,7 +155,7 @@ final class Browser {
     /// A popup becomes the agent's tab only when the agent's own command opened it; an ad or a timer-opened
     /// window must not redirect the agent's next commands.
     func addPopup(to workspace: Workspace, configuration: WKWebViewConfiguration, opener: Tab) -> Tab {
-        PageSettings.configure(configuration, autoplay: workspace.autoplays)
+        PageSettings.configure(configuration, for: workspace)
         let tab = makeTab(in: workspace, configuration: configuration, opener: opener)
         // A sign-in popup asking for a passkey by itself counts as its opener's: the same click or command opened it.
         (tab.passkeyInputAt, tab.agentUntil) = (opener.passkeyInputAt, opener.agentUntil)
@@ -366,7 +362,7 @@ final class Browser {
 
     /// Run late rather than give up, answering that they will: they end things (a workspace, a recording, the app) or don't use the workspace.
     static let runLate: Set = ["close", "close-all", "video-stop", "quit", "update", "list", "dashboard", "install-skill",
-                               "install-cli", "adblock", "unload", "sound", "profile", "settings"]
+                               "install-cli", "adblock", "config", "profile"]
 
     /// A queued command's place: it runs when the one before ends, unless it gave up first (and why).
     private final class Turn {
@@ -526,43 +522,18 @@ final class Browser {
             if options["check"] != nil { return SkillInstaller.agents.map { "\($0.name): \(SkillInstaller.status($0.folder))" }.joined(separator: "\n") }
             return SkillInstaller.install().joined(separator: "\n")
         case "adblock":
-            // Agents switch it for their own workspace only; the whole instance is the person's call, in Settings.
+            // On or off is a setting: config set adblock.
             let workspace = model.workspaces.first { $0.name == request.workspace }
             switch args.first {
             case nil, "status": break
-            case "on", "off":
-                guard let workspace else {
-                    throw Failure("no workspace '\(request.workspace)'; adblock on|off applies to one open workspace: agweb -w NAME adblock off")
-                }
-                workspace.adBlockOff = args.first == "off"
-                AdBlock.shared.apply()
             case "update":
-                guard AdBlock.shared.enabled else { throw Failure("ad blocking is off in Settings") }
+                guard AdBlock.shared.enabled else { throw Failure("ad blocking is off everywhere; see agweb config get adblock --global") }
                 await AdBlock.shared.update(force: true).value
-            case let other?: throw Failure("adblock takes on, off, update or nothing, not \(other)")
+            case let other?: throw Failure("adblock takes update or nothing, not \(other); on and off: agweb config set adblock on|off")
             }
             return AdBlock.shared.status(for: workspace)
-        case "unload", "sound":
-            // Per workspace, kept across restarts: unload off keeps its pages loaded and its current tab running, sound on
-            // lets them be heard hidden.
-            let name = request.command
-            guard let workspace = model.workspaces.first(where: { $0.name == request.workspace }) else {
-                throw Failure("no workspace '\(request.workspace)'; \(name) on|off applies to one open workspace: agweb -w NAME \(name) \(name == "unload" ? "off" : "on")")
-            }
-            switch args.first {
-            case nil, "status": break
-            case "on", "off":
-                let on = args.first == "on"
-                if name == "unload" { workspace.unloadOff = !on } else { workspace.soundOn = on }
-                updateVisibility()
-                scheduleSave()
-            case let other?: throw Failure("\(name) takes on or off, not \(other)")
-            }
-            return name == "unload"
-                ? (workspace.unloadOff ? "unload off: this workspace's tabs keep their pages however long they sit unused, and its current tab keeps running unseen while the window is open" : "unload on: a tab unused for a while is unloaded to free memory and reloads when used")
-                : (workspace.soundOn ? "sound on: this workspace's tabs are heard even while hidden" : "sound off: this workspace's tabs are muted while hidden")
-        case "settings":
-            return try settingsCommand(args)
+        case "config":
+            return try await configCommand(request)
         case "profile" where (args.first ?? "list") == "list":
             let names = Profiles.names
             if names.isEmpty { return "no named profiles; open a workspace with -p NAME to create one" }
@@ -576,29 +547,8 @@ final class Browser {
             guard users.isEmpty else { throw Failure("profile \(name) is in use by \(users.joined(separator: ", ")); close them first") }
             try await Profiles.delete(name)
             return "profile \(name) deleted"
-        case "profile" where args.first == "set":
-            let name = try arg(1, "name")
-            try Self.checkProfileName(name)
-            let key = try arg(2, "key")
-            guard key == "proxy" else { throw Failure("unknown key \(key); keys: proxy") }
-            let value = try arg(3, "url or off")
-            var spec: ProxySpec?
-            if value != "off" {
-                spec = try ProxySpec.parse(value)
-                // The CLI sends the password apart, as an option: arguments go into the command log.
-                guard spec?.password == nil else { throw Failure("send the proxy's password through the agweb CLI, which keeps it out of the command's arguments") }
-                spec?.password = options["proxy-password"]
-                try spec?.validate()
-            } else if !Profiles.names.contains(name), Profiles.savedRoute(name) == .direct {
-                throw Failure("no profile \(name); see agweb profile list")
-            }
-            let saved = spec.map { "proxy \($0)" + ($0.password == nil ? "" : ", password saved") } ?? "no proxy"
-            guard let old = try Profiles.setProxy(name, spec) else { return "profile \(name): \(saved)" }
-            return "profile \(name): \(saved). It was opened in this run, so this applies when agweb next starts; until then its "
-                + "workspaces keep \(old) and new workspaces on it are refused. Quitting agweb interrupts every agent's "
-                + "workspaces, so leave that to the person"
         case "profile":
-            throw Failure("profile takes list, set or delete, not \(args[0])")
+            throw Failure("profile takes list or delete, not \(args[0]); a profile's proxy: agweb -p NAME config set proxy <url>")
         case "update":
             let release = try await Updater.latest()
             guard Version.isNewer(release.version, than: Updater.current) else { return "agweb \(Updater.current) is the latest" }

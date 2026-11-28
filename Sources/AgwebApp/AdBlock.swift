@@ -4,8 +4,8 @@ import WebKit
 
 /// Blocks ads and trackers with uBlock Origin's default lists, converted to WebKit content rules (FilterConverter).
 /// The lists are fetched every 4 days (EasyList's own expiry) and compiled in the background; until the first
-/// compile, and when one fails, pages load with the last good rules or none. On by default; the person turns it off
-/// for the whole instance in Settings, an agent only for its own workspace (`agweb -w NAME adblock off`).
+/// compile, and when one fails, pages load with the last good rules or none. On by default; the `adblock` setting
+/// turns it off for a workspace, a profile or everyone (Config).
 @MainActor
 final class AdBlock {
     static let shared = AdBlock()
@@ -65,8 +65,12 @@ final class AdBlock {
     private var lastError: String?
     private var timer: Timer?
 
-    /// The Settings switch: the person's, for the whole instance.
-    var enabled: Bool { Settings.store.bool(forKey: Settings.adBlock) }
+    /// Whether anything may block, so the lists are kept: the global `adblock` setting, or an open workspace's or its
+    /// profile's own.
+    var enabled: Bool {
+        ConfigStore.shared.global("adblock")?.bool == true
+            || (controllers.objectEnumerator()?.allObjects as? [Workspace] ?? []).contains(where: \.blocksAds)
+    }
 
     /// Loads what was compiled before, then refreshes when the lists are due.
     func start() {
@@ -91,10 +95,10 @@ final class AdBlock {
 
     func attach(_ controller: WKUserContentController, to workspace: Workspace) {
         controllers.setObject(workspace, forKey: controller)
-        if enabled && !workspace.adBlockOff { rules.forEach(controller.add) }
+        if workspace.blocksAds { rules.forEach(controller.add) }
     }
 
-    /// The Settings switch changed.
+    /// A setting changed (ConfigStore).
     func settingChanged() {
         apply()
         refreshIfDue()
@@ -105,7 +109,7 @@ final class AdBlock {
     func apply() {
         for controller in controllers.keyEnumerator().allObjects as? [WKUserContentController] ?? [] {
             controller.removeAllContentRuleLists()
-            if enabled, controllers.object(forKey: controller)?.adBlockOff == false { rules.forEach(controller.add) }
+            if controllers.object(forKey: controller)?.blocksAds == true { rules.forEach(controller.add) }
         }
     }
 
@@ -223,10 +227,11 @@ final class AdBlock {
 
     /// For `agweb adblock`; `workspace` adds whether that one has it off.
     func status(for workspace: Workspace? = nil) -> String {
-        guard enabled else { return "ad blocking off in Settings, for every workspace" }
         var parts: [String] = []
-        if let workspace, workspace.adBlockOff {
-            parts.append("ad blocking off in workspace \(workspace.name) (agweb -w \(workspace.name) adblock on); on elsewhere")
+        if let workspace, !workspace.blocksAds {
+            parts.append("ad blocking off in workspace \(workspace.name); agweb -w \(workspace.name) config get adblock says where that comes from")
+        } else if workspace == nil, !enabled {
+            parts.append("ad blocking off: see agweb config get adblock --global")
         } else if let compiled = state.compiled, !rules.isEmpty {
             let date = compiled.formatted(date: .abbreviated, time: .shortened)
             parts.append("ad blocking on: \(state.networkRules.formatted()) network and \(state.hidingRules.formatted()) hiding rules from \(state.lists.joined(separator: ", ")), compiled \(date)")

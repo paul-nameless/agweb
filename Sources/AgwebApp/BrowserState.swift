@@ -36,7 +36,7 @@ extension Browser {
             if !stopped.isEmpty { lines += ["### Blocked by adblock"] + stopped.map { "- \($0)" } }
         } else {
             let stopped = unlisted(listed).count
-            if stopped > 0 { lines.append("(\(stopped) more blocked by adblock: images, scripts, frames; --static lists them; adblock off lets them through in this workspace)") }
+            if stopped > 0 { lines.append("(\(stopped) more blocked by adblock: images, scripts, frames; --static lists them; config set adblock off lets them through in this workspace)") }
         }
         if clear { tab.requests.removeAll(); tab.blocked.removeAll() }
         return lines.isEmpty ? "no requests" + (filter.map { " matching \($0)" } ?? "") : lines.joined(separator: "\n")
