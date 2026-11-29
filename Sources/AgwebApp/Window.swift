@@ -16,10 +16,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     lazy var findBar = FindBar(webView: { [weak self] in self?.model.displayedTab?.webView }, close: { [weak self] in self?.closeFind() })
     var findOpen = false
     var findTabID: Int?
-    /// The tab whose address the field holds; another one shown ends an edit of it (Toolbar.swift).
-    var addressTabID: Int?
-    /// What the field was given for that tab: unchanged, the person typed nothing.
-    var addressGiven = ""
+    /// The palette showing (Palette.swift), its view, its field, and who had the keyboard before it.
+    var palette: Palette?
+    var paletteHost: NSView?
+    let paletteField = PaletteField()
+    var paletteReturn: NSResponder?
+    private var keyMonitor: Any?
     /// From the window's top edge, as the pages: no room kept for the see-through title bar.
     private lazy var dashboard: NSHostingView<DashboardView> = {
         let view = NSHostingView(rootView: DashboardView(model: model))
@@ -29,8 +31,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// Made when Settings first open.
     private var settings: NSHostingView<SettingsPage>?
     private let sidebarHost = NSHostingController(rootView: AnyView(EmptyView()))
-    /// Holds the address field: ⌘L and ⌘T show it again when ⌘S hid it.
-    private let sidebarItem: NSSplitViewItem
     /// Tab views in `container`.
     private var hosts = 0
     private let placeholder = NSTextField(labelWithString: "No tabs yet.\nAgents: agweb -w <task> open <url>    You: ⌘T")
@@ -48,8 +48,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         ])
 
         let split = NSSplitViewController()
-        sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarHost)
-        let sidebar = sidebarItem
+        let sidebar = NSSplitViewItem(sidebarWithViewController: sidebarHost)
         sidebar.minimumThickness = 200
         sidebar.maximumThickness = 380
         let content = NSViewController()
@@ -101,6 +100,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
         sidebarHost.sizingOptions = []
         installChrome()
         model.onPersonShow = { [weak self] in self?.focusPage() }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown]) { [weak self] event in
+            // On the main thread, as every local monitor is.
+            nonisolated(unsafe) let seen = event
+            return MainActor.assumeIsolated {
+                guard let self else { return false }
+                // The person's: past an agent holding the keyboard, as in sendEvent.
+                return (self.window as? AgentWindow)?.asPerson(seen) { self.paletteKey(seen) } ?? self.paletteKey(seen)
+            } ? nil : event
+        }
         // A little wider than its minimum to start with; the person's drag sets it after.
         split.splitView.setPosition(236, ofDividerAt: 0)
         // Nothing takes the keyboard when the window first shows; AppKit would pick the address field.
@@ -141,14 +149,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// is still being handled (AgentWindow lets that past an agent holding the keyboard), and again shortly if the
     /// sidebar's list took it back after its selection changed or the page had no process yet.
     func focusPage() {
-        guard NSApp.isActive, !model.covered, let tab = model.displayedTab, !shownAddress.isEmpty else { return }
+        // Not under the palette: ⌃⇥'s list leaves nothing holding the keyboard on purpose.
+        guard NSApp.isActive, palette == nil, !model.covered, let tab = model.displayedTab, !shownAddress.isEmpty else { return }
         // A page process first: a web view without one swallows ⌘ keys. A tab not loaded yet or unloaded gets one in a
         // moment (Unload.swift); one refused or crashed doesn't, and the list keeps the keyboard.
         if tab.processID != 0 { window.makeFirstResponder(tab.webView) }
         Task { @MainActor [weak self] in
             for _ in 0..<30 {
                 try? await Task.sleep(for: .milliseconds(100))
-                guard let self, NSApp.isActive, self.model.displayedTab === tab, !self.model.covered,
+                guard let self, NSApp.isActive, self.palette == nil, self.model.displayedTab === tab, !self.model.covered,
                       // Only while nothing else took the keyboard meanwhile: still the list (it takes it back after its
                       // selection changes) or nothing.
                       self.window.firstResponder is NSTableView || self.window.firstResponder === self.window else { return }
@@ -156,6 +165,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
             }
         }
     }
+    /// The person switched away (another app, About): a held ⌃⇥ is let go there, so nothing is picked.
+    func windowDidResignKey(_ notification: Notification) { closePalette(restore: false) }
     func windowDidResize(_ notification: Notification) { saveFrame() }
 
     /// Closed (ordered out), minimized or hidden windows don't render, so snapshots and recordings get nothing.
@@ -258,7 +269,10 @@ final class MainWindow: NSObject, NSWindowDelegate {
         container.addSubview(dashboard, positioned: .above, relativeTo: nil)
     }
 
-    @objc func toggleDashboard(_ sender: Any?) { model.dashboardOpen.toggle() }
+    @objc func toggleDashboard(_ sender: Any?) {
+        closePalette(restore: false)
+        model.dashboardOpen.toggle()
+    }
 
     /// Over every tab, as the dashboard; removed, not hidden, for the same reason.
     func showSettings(_ open: Bool) {
@@ -267,6 +281,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         settings.safeAreaRegions = []
         self.settings = settings
         guard settings.superview == nil else { return }
+        closePalette(restore: false)
         settings.frame = container.bounds
         settings.autoresizingMask = [.width, .height]
         container.addSubview(settings, positioned: .above, relativeTo: nil)
@@ -353,25 +368,6 @@ final class MainWindow: NSObject, NSWindowDelegate {
         webView.frame = NSRect(x: x, y: host.bounds.height - topInset - size.height, width: size.width, height: size.height)
     }
 
-    /// The field may not be in the window yet (the sidebar just shown); tries for about half a second.
-    func focusAddress(tries: Int = 15) {
-        if sidebarItem.isCollapsed { sidebarItem.isCollapsed = false }
-        window.layoutIfNeeded()
-        // The tab shown now (a new tab's empty address), not the one before: once editing, the field isn't updated,
-        // so an edit begun for another tab (⌘T while typing) is dropped first.
-        if urlField.currentEditor() != nil, addressTabID != model.displayedTabID { abortAddressEdit() }
-        if urlField.currentEditor() == nil {
-            urlField.stringValue = shownAddress
-            addressGiven = urlField.stringValue
-        }
-        addressTabID = model.displayedTabID
-        if urlField.window === window, !urlField.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(urlField) {
-            urlField.selectText(nil)
-        } else if tries > 0 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in self?.focusAddress(tries: tries - 1) }
-        }
-    }
-
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         sender.orderOut(nil)
         return false
@@ -417,13 +413,17 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// ⌘W closes the window in front when it isn't this one (About), as in any Mac app; the Settings tab closes as any tab.
     @objc func closeTab(_ sender: Any?) {
         if let front = NSApp.keyWindow, front !== window { front.performClose(sender); return }
+        closePalette(restore: false)
         if model.settingsTab, model.displayedTabID == BrowserModel.settingsID { model.uncover(); model.closeSettings() } else if let tab = model.displayedTab { model.onCloseTab?(tab) } else { window.orderOut(nil) }
         // The tab shown in its place, as after any switch of the person's.
         focusPage()
     }
 
-    @objc func openLocation(_ sender: Any?) {
-        if model.displayedTab == nil && !model.settingsShown { model.onNewTab?(nil) } else { model.uncover(); focusAddress() }
+    @objc func openLocation(_ sender: Any?) { openAddressPalette() }
+
+    /// ⌘K opens or closes the tab list. Through the menu, so a page's own ⌘K (GitHub's, Slack's) comes first.
+    @objc func switchTab(_ sender: Any?) {
+        if palette?.stepKeys == true { closePalette(restore: true) } else { openTabSwitcher(held: nil, pickOnRelease: false) }
     }
 
     /// Every tab in sidebar order, across workspaces, wrapping at either end.
@@ -434,12 +434,15 @@ final class MainWindow: NSObject, NSWindowDelegate {
     @objc func showTabNumber(_ sender: NSMenuItem) {
         let tabs = model.tabOrder
         guard let id = sender.tag == 9 ? tabs.last : tabs.dropFirst(sender.tag - 1).first else { return }
+        // The person's switch: an address palette open for the tab before would load into a hidden one.
+        closePalette(restore: false)
         model.personShows(id)
     }
 
     private func stepTab(_ step: Int) {
         let tabs = model.tabOrder
         guard !tabs.isEmpty else { return }
+        closePalette(restore: false)
         let index = tabs.firstIndex { $0 == model.displayedTabID }.map { ($0 + step + tabs.count) % tabs.count } ?? 0
         model.personShows(tabs[index])
     }
@@ -822,9 +825,16 @@ final class AgentWindow: NSWindow {
             if event.type == .otherMouseDown { onSideButton?(event.buttonNumber == 4) }
             return
         }
-        personEvents += NativeInput.isSent(event) ? 0 : 1
-        defer { personEvents -= NativeInput.isSent(event) ? 0 : 1 }
-        super.sendEvent(event)
+        asPerson(event) { super.sendEvent(event) }
+    }
+
+    /// While the person's own event is handled (not an agent's), their page may take the keyboard from an agent holding it.
+    func asPerson<T>(_ event: NSEvent, _ body: () -> T) -> T {
+        // Once: isSent forgets an agent's key after 5 s, which could otherwise leave the count off by one for good.
+        let person = NativeInput.isSent(event) ? 0 : 1
+        personEvents += person
+        defer { personEvents -= person }
+        return body()
     }
 
     /// ⌘-keys reach the web view here, not through sendEvent. An agent's ⌘-key the page left alone comes back here

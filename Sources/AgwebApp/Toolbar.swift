@@ -3,68 +3,29 @@ import AppKit
 import Observation
 import SwiftUI
 
-/// The address field at the top of the sidebar, under back, forward, reload and new tab; the first three act on the displayed tab. There
+/// The address at the top of the sidebar, under back, forward, reload and new tab; the first three act on the displayed tab. There
 /// is no toolbar: the sidebar holds the window's controls, and the page fills the rest. The Settings tab is a tab
-/// here too: its address shows (`agweb:settings/<section>`), and typing another one opens it in a new tab.
-extension MainWindow: NSTextFieldDelegate {
+/// here too: its address shows (`agweb:settings/<section>`). A click (or ⌘L) edits it in the palette (Palette.swift).
+extension MainWindow {
     func installChrome() {
         urlField.placeholderString = "Enter address"
         urlField.lineBreakMode = .byTruncatingMiddle
         urlField.usesSingleLineMode = true
-        // Not scrollable at rest, or the middle cut never shows; scrollable while typing (AddressField).
-        urlField.cell?.isScrollable = false
+        urlField.isEditable = false
+        urlField.isSelectable = false
         urlField.isBordered = false
         urlField.drawsBackground = false
         urlField.focusRingType = .none
         urlField.font = .systemFont(ofSize: NSFont.systemFontSize)
-        urlField.delegate = self
+        urlField.onClick = { [weak self] in self?.openAddressPalette() }
+        // As wide as the sidebar gives, never as its address would like: a long one is cut in the middle.
+        urlField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         trackDisplayedURL()
     }
 
     /// ⌘F shows the find field over the page's top right corner.
     func updateFindItem() {
         findBar.isHidden = !findOpen
-    }
-
-    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-        switch selector {
-        case #selector(NSResponder.insertNewline(_:)):
-            if let section = BrowserModel.settingsSection(urlField.stringValue) {
-                model.openSettings(section: section)
-                return true
-            }
-            guard let url = Address.typed(urlField.stringValue) else { return true }
-            // From the Settings tab: a new tab in its place, as a browser's settings page navigates away.
-            if model.settingsShown {
-                model.onNewTab?(model.workspaces.first { $0.name == model.settingsPlace?.workspace })
-                // No new tab (no workspace for it): the address goes nowhere rather than into the tab underneath.
-                guard !model.settingsShown else { return true }
-                model.closeSettings()
-            }
-            // The tab the address was typed for, though an agent may have shown another meanwhile.
-            let tabs = model.workspaces.lazy.flatMap(\.tabs)
-            guard let tab = tabs.first(where: { $0.id == addressTabID }) ?? model.displayedTab else { return true }
-            tab.markUsed()
-            Task { _ = try? await tab.load(url) }
-            window.makeFirstResponder(tab === model.displayedTab ? tab.webView : nil)
-            addressTabID = model.displayedTabID
-            return true
-        case #selector(NSResponder.cancelOperation(_:)):
-            urlField.stringValue = shownAddress
-            // A blank new tab's web view has no page process yet and would swallow ⌘L waiting for it: the window
-            // keeps the keyboard instead.
-            window.makeFirstResponder(shownAddress.isEmpty ? nil : model.displayedTab?.webView)
-            return true
-        default:
-            return false
-        }
-    }
-
-    /// Drops an edit, restoring the field's look at rest (abortEditing skips textDidEndEditing).
-    func abortAddressEdit() {
-        urlField.abortEditing()
-        urlField.cell?.isScrollable = false
-        urlField.lineBreakMode = .byTruncatingMiddle
     }
 
     /// The displayed tab's URL, or the Settings tab's address.
@@ -75,47 +36,25 @@ extension MainWindow: NSTextFieldDelegate {
         return url == "about:blank" ? "" : url
     }
 
-    /// Mirrors the displayed tab's URL into the field, except while the user is typing in it. The dashboard shows
-    /// no single tab, so the field empties.
+    /// Mirrors the displayed tab's URL into the field. The dashboard shows no single tab, so the field empties.
     private func trackDisplayedURL() {
-        let address = withObservationTracking {
-            (shownAddress, model.dashboardOpen, model.displayedTabID)
+        let (address, dashboard) = withObservationTracking {
+            (shownAddress, model.dashboardOpen)
         } onChange: { [weak self] in
             DispatchQueue.main.async { self?.trackDisplayedURL() }
         }
-        // Another tab shown while the field is being edited: an untouched field (⌘T then ⌘W) or one whose tab is gone
-        // takes the new tab's address; what the person typed stays (an agent's `show` or `ask` mustn't wipe it), and
-        // Enter loads it into the tab it was typed for.
-        if address.2 != addressTabID {
-            let editing = urlField.currentEditor() != nil
-            let tabGone = !model.workspaces.contains { $0.tabs.contains { $0.id == addressTabID } } && addressTabID != BrowserModel.settingsID
-            if !editing || urlField.stringValue == addressGiven || tabGone {
-                if editing { abortAddressEdit() }
-                addressTabID = address.2
-            }
-        }
-        if urlField.currentEditor() == nil {
-            urlField.stringValue = address.1 ? "" : address.0
-            addressGiven = urlField.stringValue
-        }
-        urlField.isEnabled = !address.1 && (model.displayedTab != nil || model.settingsShown)
+        urlField.stringValue = dashboard ? "" : address
+        urlField.isEnabled = !dashboard && (model.displayedTab != nil || model.settingsShown)
         closeFindIfStale()
     }
 }
 
-/// The address field; plain, as the sidebar draws its rounded background.
+/// The address in the sidebar; plain, as the sidebar draws its rounded background. Not edited in place: a click
+/// opens the palette.
 final class AddressField: NSTextField {
-    /// While editing the whole address scrolls; at rest a long one is cut in the middle, keeping its end.
-    override func becomeFirstResponder() -> Bool {
-        lineBreakMode = .byClipping
-        cell?.isScrollable = true
-        return super.becomeFirstResponder()
-    }
-
-    override func textDidEndEditing(_ notification: Notification) {
-        super.textDidEndEditing(notification)
-        cell?.isScrollable = false
-        lineBreakMode = .byTruncatingMiddle
+    var onClick: (() -> Void)?
+    override func mouseDown(with event: NSEvent) {
+        if isEnabled { onClick?() }
     }
 }
 

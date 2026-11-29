@@ -218,6 +218,7 @@ private func makeMainMenu(target: MainWindow, installs: InstallActions, about: A
         // Shift+] types "}", which is what the key equivalent matches; the menu shows it as ⇧⌘].
         item("Show Next Tab", #selector(MainWindow.showNextTab(_:)), "}", to: target),
         item("Show Previous Tab", #selector(MainWindow.showPreviousTab(_:)), "{", to: target),
+        item("Switch to Tab…", #selector(MainWindow.switchTab(_:)), "k", to: target),
         .separator(),
     ] + (1...9).map { number in
         let tab = item(number == 9 ? "Show Last Tab" : "Show Tab \(number)", #selector(MainWindow.showTabNumber(_:)), "\(number)", to: target)

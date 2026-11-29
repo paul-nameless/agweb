@@ -83,11 +83,15 @@ final class Browser {
             self.updateVisibility()
         }
         model.onCloseWorkspace = { [weak self] workspace in self?.closeWorkspace(workspace) }
-        model.onNewTab = { [weak self] workspace in self?.newTabFromUser(in: workspace) }
+        model.onNewTab = { [weak self] workspace in self?.mainWindow.openNewTabPalette(in: workspace) }
+        model.onBlankTab = { [weak self] workspace in self?.newTabFromUser(in: workspace) }
         model.onNewWorkspace = { [weak self] name, profile in
             guard let self else { return nil }
             do {
-                newTabFromUser(in: try existingOrNewWorkspace(named: name, profile: profile))
+                // A blank first tab, its address asked for at once.
+                let workspace = try existingOrNewWorkspace(named: name, profile: profile)
+                // After the sheet is gone and the window has the keyboard again.
+                DispatchQueue.main.async { [weak self] in self?.mainWindow.openNewTabPalette(in: workspace) }
                 scheduleSave()
                 return nil
             } catch { return "\(error)" }
@@ -201,6 +205,8 @@ final class Browser {
         let workspace = tab.workspace
         guard let index = workspace.tabs.firstIndex(where: { $0 === tab }) else { return }
         Passkeys.shared.pageGone(tab, "the tab was closed")
+        // An agent's close too: the palette asking for this tab's address has nothing left to load into.
+        if mainWindow.palette?.tabID == tab.id { mainWindow.closePalette(restore: false) }
         tab.cancelLoads()
         tab.finishLoad(Failure("the tab was closed"))
         tab.webView.stopLoading()
@@ -285,13 +291,14 @@ final class Browser {
         scheduleSave()
     }
 
-    private func newTabFromUser(in workspace: Workspace?) {
+    /// The person's blank tab, shown; their address goes in from the palette (Palette.swift).
+    private func newTabFromUser(in workspace: Workspace?) -> Tab? {
         let besideSettings = model.workspaces.first { $0.name == model.settingsPlace?.workspace && model.displayedTabID == BrowserModel.settingsID }
-        guard let workspace = workspace ?? model.displayedTab?.workspace ?? besideSettings ?? (try? existingOrNewWorkspace(named: Self.userWorkspace, profile: nil)) else { return }
+        guard let workspace = workspace ?? model.displayedTab?.workspace ?? besideSettings ?? (try? existingOrNewWorkspace(named: Self.userWorkspace, profile: nil)) else { return nil }
         let tab = makeTab(in: workspace, configuration: nil, opener: nil)
         model.uncover()
         model.display(tab.id)
-        mainWindow.focusAddress()
+        return tab
     }
 
     /// A link opened from another app: a new tab in the person's own workspace, never an agent's. The person

@@ -105,13 +105,32 @@ final class BrowserModel {
     /// The tab's menu: Mute Tab (false) or Unmute Tab (true).
     @ObservationIgnored var onSound: ((Tab, Bool) -> Void)?
     @ObservationIgnored var onCloseWorkspace: ((Workspace) -> Void)?
+    /// ⌘T, the plus, New Tab: the palette asks for the new tab's address (Palette.swift).
     @ObservationIgnored var onNewTab: ((Workspace?) -> Void)?
+    /// A blank tab, shown; nil without a workspace for it.
+    @ObservationIgnored var onBlankTab: ((Workspace?) -> Tab?)?
     /// File ▸ New Workspace: a name and a named profile (nil: fresh); returns why it failed.
     @ObservationIgnored var onNewWorkspace: ((String, String?) -> String?)?
+
+    /// Tab ids (the Settings tab's too), the most recently shown first; for ⌃⇥ (Palette.swift). Not Tab.lastUsed, which
+    /// agents' commands move.
+    @ObservationIgnored private var shownOrder: [Int] = []
+
+    /// Every tab, the most recently shown first, then the ones not shown since launch by their last use.
+    var recentTabIDs: [Int] {
+        let tabs = workspaces.flatMap(\.tabs)
+        let open = Set(tabs.map(\.id) + (settingsTab ? [Self.settingsID] : []))
+        let shown = shownOrder.filter(open.contains)
+        let rest = tabs.filter { !shown.contains($0.id) }.sorted { $0.lastUsed > $1.lastUsed }.map(\.id)
+        return shown + rest
+    }
 
     func display(_ id: Int, used: Bool = true) {
         if id == Self.settingsID, displayedTabID != id { beforeSettings = displayedTabID }
         displayedTabID = id
+        shownOrder.removeAll { $0 == id }
+        shownOrder.insert(id, at: 0)
+        if shownOrder.count > 500 { shownOrder.removeLast() }
         onDisplay?(id, used)
     }
 

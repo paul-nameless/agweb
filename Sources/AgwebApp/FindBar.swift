@@ -285,6 +285,7 @@ final class FindBar: NSView, NSTextFieldDelegate {
 
 extension MainWindow {
     @objc func showFind(_ sender: Any?) {
+        closePalette(restore: false)
         // The Settings tab has its own search field.
         if model.settingsShown { return model.settingsFind += 1 }
         guard model.displayedTab != nil, !model.covered else { return NSSound.beep() }
