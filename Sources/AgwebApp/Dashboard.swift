@@ -109,10 +109,7 @@ struct DashboardView: View {
                             Button("Close Tab") { model.onCloseTab?(tab) }
                             SoundButton(tab: tab, model: model)
                         }
-                        .onTapGesture {
-                            model.dashboardOpen = false
-                            model.display(tab.id)
-                        }
+                        .onTapGesture { model.personShows(tab.id) }
                 }
             }
             .padding(16)

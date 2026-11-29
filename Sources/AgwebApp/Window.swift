@@ -100,6 +100,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         // Its width is the person's (or the split view's), never what its text would like: the usage line changes.
         sidebarHost.sizingOptions = []
         installChrome()
+        model.onPersonShow = { [weak self] in self?.focusPage() }
         // A little wider than its minimum to start with; the person's drag sets it after.
         split.splitView.setPosition(236, ofDividerAt: 0)
         // Nothing takes the keyboard when the window first shows; AppKit would pick the address field.
@@ -129,6 +130,32 @@ final class MainWindow: NSObject, NSWindowDelegate {
 
     private func saveFrame() { Settings.store.set(NSStringFromRect(window.frame), forKey: Self.frameKey) }
     func windowDidMove(_ notification: Notification) { saveFrame() }
+    /// Back in the window with nothing holding the keyboard: the page takes it, so Space scrolls without a click first.
+    /// A click that brings the window back lands after this, so a field it hits still gets the keyboard.
+    func windowDidBecomeKey(_ notification: Notification) {
+        if window.firstResponder === window { focusPage() }
+    }
+
+    /// The shown page takes the keyboard. Not a blank tab (its web view has no page process yet and would swallow ⌘L),
+    /// nor under the dashboard or Settings, and only while the person is in agweb. Now, while the person's click or key
+    /// is still being handled (AgentWindow lets that past an agent holding the keyboard), and again shortly if the
+    /// sidebar's list took it back after its selection changed or the page had no process yet.
+    func focusPage() {
+        guard NSApp.isActive, !model.covered, let tab = model.displayedTab, !shownAddress.isEmpty else { return }
+        // A page process first: a web view without one swallows ⌘ keys. A tab not loaded yet or unloaded gets one in a
+        // moment (Unload.swift); one refused or crashed doesn't, and the list keeps the keyboard.
+        if tab.processID != 0 { window.makeFirstResponder(tab.webView) }
+        Task { @MainActor [weak self] in
+            for _ in 0..<30 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard let self, NSApp.isActive, self.model.displayedTab === tab, !self.model.covered,
+                      // Only while nothing else took the keyboard meanwhile: still the list (it takes it back after its
+                      // selection changes) or nothing.
+                      self.window.firstResponder is NSTableView || self.window.firstResponder === self.window else { return }
+                if tab.processID != 0 { self.window.makeFirstResponder(tab.webView); return }
+            }
+        }
+    }
     func windowDidResize(_ notification: Notification) { saveFrame() }
 
     /// Closed (ordered out), minimized or hidden windows don't render, so snapshots and recordings get nothing.
@@ -391,6 +418,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     @objc func closeTab(_ sender: Any?) {
         if let front = NSApp.keyWindow, front !== window { front.performClose(sender); return }
         if model.settingsTab, model.displayedTabID == BrowserModel.settingsID { model.uncover(); model.closeSettings() } else if let tab = model.displayedTab { model.onCloseTab?(tab) } else { window.orderOut(nil) }
+        // The tab shown in its place, as after any switch of the person's.
+        focusPage()
     }
 
     @objc func openLocation(_ sender: Any?) {
@@ -405,16 +434,14 @@ final class MainWindow: NSObject, NSWindowDelegate {
     @objc func showTabNumber(_ sender: NSMenuItem) {
         let tabs = model.tabOrder
         guard let id = sender.tag == 9 ? tabs.last : tabs.dropFirst(sender.tag - 1).first else { return }
-        model.uncover()
-        model.display(id)
+        model.personShows(id)
     }
 
     private func stepTab(_ step: Int) {
         let tabs = model.tabOrder
         guard !tabs.isEmpty else { return }
         let index = tabs.firstIndex { $0 == model.displayedTabID }.map { ($0 + step + tabs.count) % tabs.count } ?? 0
-        model.uncover()
-        model.display(tabs[index])
+        model.personShows(tabs[index])
     }
 
     // The person's, from the sidebar, the menu or a side button: use, like a click in the page.
@@ -491,7 +518,11 @@ struct SidebarView: View {
         // Nothing is selected while the dashboard shows, so clicking even the displayed tab goes back to it. A tap
         // gesture on the rows for that would stop List selecting them.
         List(selection: Binding(get: { model.dashboardOpen ? nil : model.displayedTabID },
-                                set: { if let id = $0 { model.uncover(); model.display(id) } })) {
+                                set: { id in
+                                    // A click picks another row (or one under the dashboard); an echo of an agent's switch
+                                    // must not take the person's keyboard.
+                                    if let id, id != model.displayedTabID || model.covered { model.personShows(id) }
+                                })) {
             if model.settingsOnTop {
                 Section { settingsRow }
             }
@@ -533,14 +564,18 @@ struct SidebarView: View {
 private struct WorkspaceHeader: View {
     let workspace: Workspace
     let model: BrowserModel
+    /// Dark: brighter than the sidebar's own header grey, which was hard to read. Light: greyer than that, or the
+    /// black tab names next to it looked the same.
+    private static let color = Color(nsColor: NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .white.withAlphaComponent(0.72) : .black.withAlphaComponent(0.42)
+    })
     @AppStorage(Settings.textSize, store: Settings.store) private var textSize = TextSize.medium
 
     var body: some View {
         // Two points over the sidebar's own header size (11), following the Settings text size.
         HStack(spacing: 6) {
             Text(workspace.name).font(.system(size: 13 * textSize.scale, weight: .semibold))
-                // Brighter than the sidebar's own header grey, which was hard to read.
-                .foregroundStyle(Color.primary.opacity(0.72))
+                .foregroundStyle(Self.color)
             if let profile = workspace.profile {
                 Label(profile, systemImage: "person.crop.circle").labelStyle(.titleAndIcon).foregroundStyle(.tertiary)
                     .font(.system(size: 12 * textSize.scale))

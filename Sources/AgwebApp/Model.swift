@@ -26,6 +26,13 @@ final class BrowserModel {
     var covered: Bool { dashboardOpen || settingsShown }
     /// Back to the displayed tab.
     func uncover() { dashboardOpen = false }
+    /// The person's own switch (the sidebar, a tile, ⌘1…⌘9, next and previous tab): the page then takes the keyboard.
+    func personShows(_ id: Int) {
+        uncover()
+        display(id)
+        onPersonShow?()
+    }
+    @ObservationIgnored var onPersonShow: (() -> Void)?
 
     /// Where the Settings tab sits: where ⌘T's new tab would have gone when it opened, at the end of the displayed tab's
     /// workspace (after `after`, its last tab then). Nil, or that workspace gone: alone at the top of the sidebar.
