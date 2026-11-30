@@ -26,7 +26,8 @@ final class BrowserModel {
     var covered: Bool { dashboardOpen || settingsShown }
     /// Back to the displayed tab.
     func uncover() { dashboardOpen = false }
-    /// The person's own switch (the sidebar, a tile, ⌘1…⌘9, next and previous tab): the page then takes the keyboard.
+    /// The person's own switch (the sidebar, a tile, the palette, ⌘1…⌘9, next and previous tab): the page then takes the
+    /// keyboard.
     func personShows(_ id: Int) {
         uncover()
         display(id)
@@ -196,8 +197,8 @@ final class Workspace: Identifiable {
     /// What `dialog-accept <text>` answers prompt() with; nil answers with the prompt's default.
     @ObservationIgnored var promptText: String?
     @ObservationIgnored var recorder: Recorder?
-    /// `agweb -w NAME config set`: its own settings (Config), over its profile's and the global ones; kept across
-    /// restarts (ConfigStore.swift reads them).
+    /// `agweb -w NAME config set`: its own settings (Config), over its profile's and the global ones (ConfigStore.resolve);
+    /// kept across restarts in workspaces.json (SavedWorkspaces.swift).
     @ObservationIgnored var config: [String: Config.Value] = [:]
     /// What the agent's pages copied, or `clipboard-set` gave; never the person's clipboard (ClipboardRouting.swift).
     @ObservationIgnored var clipboard: Clip?
@@ -240,7 +241,8 @@ final class Workspace: Identifiable {
     }
 
     @ObservationIgnored let console: ConsoleSink
-    /// A fresh workspace's passkeys, gone with it; a named profile's are in the Keychain (Passkeys).
+    /// A fresh workspace's passkeys, gone with it; a named profile's are in Passkeys.store (the Keychain, or a file in
+    /// another root).
     @ObservationIgnored let passkeys = MemoryPasskeyStore()
     /// The command running (or last run) acts on the page, so its page may use passkeys (Passkeys.commands).
     @ObservationIgnored var passkeyCommand = false
@@ -339,8 +341,8 @@ final class Workspace: Identifiable {
         }
         // On only while a command runs; see Workspace.busy.
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
-        // Only hidden tabs are affected (see Visibility.swift): after about 4 minutes hidden WebKit frees their memory
-        // and suspends the process; any command wakes it in milliseconds.
+        // Only hidden tabs are affected (see Visibility.swift): after about 4 minutes hidden WebKit suspends the process,
+        // which keeps most of the page's memory (Unload.swift frees it); any command wakes it in milliseconds.
         config.preferences.inactiveSchedulingPolicy = .suspend
         // Back/forward cache and autoplay, per Settings (PageSettings.swift).
         PageSettings.configure(config, for: self)
@@ -691,7 +693,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// For the sidebar's back and forward buttons.
     var canGoBack = false
     var canGoForward = false
-    /// The dashboard's picture of the tab, and when an agent last acted on it (its place there).
+    /// The dashboard's picture of the tab.
     var thumbnail: NSImage?
     /// The picture was taken mid-load: a full one replaces it once the load finishes.
     @ObservationIgnored var thumbnailWhileLoading = false
@@ -782,7 +784,6 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored var phone: (userAgent: String, viewportBefore: CGSize?)?
     /// While true, a context menu the page asks for is dropped: it would pop up on the person's screen.
     @ObservationIgnored var suppressMenus = false
-    /// Where the next download goes; nil is the workspace's download folder.
     /// A tab reopened at launch: where it was, loaded on first use.
     @ObservationIgnored var pendingURL: URL?
     /// Its web content process was ended after it sat idle (Unload.swift); the next use reloads it.
@@ -794,6 +795,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored private(set) var postedPage = false
     @ObservationIgnored private var loadingMethod: String?
     var downloading: Bool { !downloads.isEmpty }
+    /// Where the next download goes; nil is the workspace's download folder.
     @ObservationIgnored var downloadPath: URL?
     @ObservationIgnored var downloadsStarted = 0
     /// Main-frame loads WebKit was told to download (an attachment, a type it can't show; it then stops the load); the
@@ -1106,7 +1108,6 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         }
     }
 
-    /// What the tab costs: "visible", "hidden" (throttled), "suspended" (process frozen by WebKit) or "not loaded".
     /// The page's web content process; 0 before it has one. Popups opened by script can share their opener's.
     var processID: pid_t {
         let selector = NSSelectorFromString("_webProcessIdentifier")
@@ -1114,6 +1115,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         return webView.responds(to: selector) ? unsafeBitCast(webView.method(for: selector), to: Get.self)(webView, selector) : 0
     }
 
+    /// What the tab costs: "visible", "hidden" (throttled), "suspended" (process frozen by WebKit), "not running",
+    /// "unloaded" (Unload.swift) or "not loaded".
     var state: String {
         if unloaded { return "unloaded" }
         if pendingURL != nil || webView.url == nil { return "not loaded" }
@@ -1162,7 +1165,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// When the running command started, in ms since 1970, the clock the page's network hook stamps calls with.
     @ObservationIgnored var commandStart = 0.0
     /// The last input an agent and the person gave this tab, which decides whose clipboard a page's copy reaches
-    /// (ClipboardRouting.swift). The agent's: each command on the tab and each native click or key it sends.
+    /// (ClipboardRouting.swift). The agent's: each command that acts on the page or runs page code there, and each
+    /// native click or key it sends.
     @ObservationIgnored var agentInputAt = Date.distantPast
     @ObservationIgnored var personInputAt = Date.distantPast
 
@@ -1551,7 +1555,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         guard webView.responds(to: selector) else { return [] }
         typealias Frames = @convention(c) (AnyObject, Selector, @escaping @convention(block) (AnyObject?) -> Void) -> Void
         let call = unsafeBitCast(webView.method(for: selector), to: Frames.self)
-        // A stuck web process may never answer; then no frame is reachable, as before.
+        // A stuck web process may never answer; then no frame is reachable.
         let root: AnyObject? = try? await withTimeout(2, "frame tree") { [webView] in
             await withCheckedContinuation { continuation in
                 call(webView, selector) { node in continuation.resume(returning: node) }

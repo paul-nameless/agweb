@@ -82,7 +82,7 @@ public enum Output {
         return body
     }
 
-    /// What a `--raw` reply leaves out of the answer, for stderr: the Events and the Page notes, and the URL after a
+    /// What a `--raw` reply leaves out of the answer, for stderr: the Events, the Page notes and console lines, and the URL after a
     /// redirect (its note doesn't repeat it).
     public static func rawNotes(_ text: String) -> [String] {
         let all = sections(text)

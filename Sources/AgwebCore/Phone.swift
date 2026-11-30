@@ -3,7 +3,8 @@ import Foundation
 /// `emulate --device iphone`: an iPhone's viewport and user agent on macOS WebKit, for checking a site's phone layout.
 /// Touch, `(hover: none)`, `(pointer: coarse)`, devicePixelRatio and `screen.*` stay the Mac's.
 public enum Phone {
-    /// An iPhone 15's CSS viewport in Safari, as Playwright's descriptor has it.
+    /// An iPhone 12 to 14's screen in CSS pixels, as Playwright's descriptors have it (their viewport, without
+    /// Safari's bars, is 390x664).
     public static let viewport = (width: 390, height: 844)
     public static let platform = "iPhone"
 

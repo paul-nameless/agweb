@@ -1,8 +1,8 @@
 import AgwebCore
 import Foundation
 
-// A USB security key (a YubiKey) as a second authenticator beside agweb's own passkeys, for profiles the person
-// switched it on for in Settings ▸ Passkeys. Agweb speaks CTAP2 to it over USB HID itself (SecurityKeyCTAP.swift), after
+// A USB security key (a YubiKey) as a second authenticator beside agweb's own passkeys, for profiles (or every
+// workspace) the person switched it on for in Settings ▸ Passkeys. Agweb speaks CTAP2 to it over USB HID itself (SecurityKeyCTAP.swift), after
 // checking the origin and rp id; the person's PIN and touch happen in the tab's bar, never through an agent.
 
 /// A passkey sign-up for the key: the page's options, checked, with the client data agweb built.

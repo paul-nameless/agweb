@@ -4,8 +4,8 @@ import Foundation
 /// The bytes of a WebAuthn ceremony that agweb answers as its own authenticator: attestation "none", ES256 only.
 public enum WebAuthn {
     public static let es256 = -7
-    /// User present and verified; backup eligible and backed up when the key moves with the Keychain, like a synced
-    /// passkey (not a fresh workspace's, gone at close); on creation, attested credential data.
+    /// User present and verified; backup eligible and backed up for a named profile's key, kept like a synced passkey
+    /// (not a fresh workspace's, gone at close); on creation, attested credential data.
     public static func flags(create: Bool, synced: Bool) -> UInt8 {
         0x01 | 0x04 | (synced ? 0x08 | 0x10 : 0) | (create ? 0x40 : 0)
     }

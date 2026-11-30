@@ -6,7 +6,7 @@ import WebKit
 
 // The dashboard's pictures, taken only while a tab's process is awake, never by waking a suspended one, and never on a
 // timer: as a tab goes hidden, 3 and 15 s after a tab finishes loading (an app fills itself in after its load) while
-// it is hidden or the dashboard can be seen, as an agent's command ends and 1, 3, 10 and 25 s later while the dashboard
+// it is hidden or the dashboard can be seen, as an agent's command ends and 0.2, 1, 3, 10 and 25 s later while the dashboard
 // can be seen, as the dashboard opens or comes back into view for tabs
 // not yet suspended, and at quit for the tabs on screen. A picture taken mid-load is
 // kept only until a full one comes and never replaces another. Named-profile tabs keep theirs in <root>/thumbnails, so
@@ -40,7 +40,7 @@ extension Browser {
         }
     }
 
-    /// As an agent's command ends, while the dashboard is open: right away, then at 1, 3, 10 and 25 s for a page that
+    /// As an agent's command ends, while the dashboard is open: right away, then at 0.2, 1, 3, 10 and 25 s for a page that
     /// renders late or keeps changing (each only while someone can see it). A long command shows its result when it
     /// ends. Kept in memory; the tab's picture as it goes hidden is the one saved.
     func captureAfterCommand(_ tab: Tab) {

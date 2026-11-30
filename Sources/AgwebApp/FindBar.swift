@@ -5,7 +5,7 @@ import WebKit
 /// size and an agent's coordinates stay right. Matching is plain and case-insensitive. Every match is highlighted
 /// in one colour and the current one in another, as in Safari, through the CSS Custom Highlight API, which leaves
 /// the page's DOM and selection alone. Only the person opens it; it closes, and its highlights go, when they close
-/// it, the displayed tab changes or the dashboard opens.
+/// it, the displayed tab changes or the dashboard or Settings covers it.
 final class FindBar: NSView, NSTextFieldDelegate {
     let field = NSTextField()
 
@@ -319,13 +319,13 @@ extension MainWindow {
         findBar.clear()
         findBar.active = false
         findOpen = false
-        // A hidden field must not keep the keyboard: typing would go nowhere, or to the address field.
+        // A hidden field must not keep the keyboard: typing would go nowhere.
         if findBar.field.currentEditor() != nil { window.makeFirstResponder(nil) }
         updateFindItem()
         if refocus, let webView = model.displayedTab?.webView { window.makeFirstResponder(webView) }
     }
 
-    /// Called when the displayed tab or the dashboard changes.
+    /// Called when the displayed tab changes or the dashboard or Settings opens or closes.
     func closeFindIfStale() {
         if findOpen, model.covered || model.displayedTabID != findTabID { closeFind(refocus: false) }
     }

@@ -2,7 +2,7 @@ import Foundation
 
 public enum Address {
     /// Accepts what people type: full URLs, absolute paths, `localhost:3000/x`, `192.168.1.5:8080`, `[::1]:8080`,
-    /// `example.com`. Local hosts get http, everything else https.
+    /// `example.com`. Local hosts and IPv4 addresses get http, everything else https.
     public static func url(_ text: String) throws -> URL {
         let text = text.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("/") { return URL(fileURLWithPath: text) }
@@ -32,7 +32,7 @@ public enum Address {
         return URL(string: "https://duckduckgo.com/?q=" + (text.addingPercentEncoding(withAllowedCharacters: plain) ?? text))
     }
 
-    /// `scheme://host:port` with the default port filled in: what a Basic login is stored under and matched against.
+    /// `scheme://host:port` with the default port filled in: what a Basic or Digest login is stored under and matched against.
     public static func origin(scheme: String, host: String, port: Int?) -> String {
         let scheme = scheme.lowercased()
         return "\(scheme)://\(host.lowercased()):\(port.flatMap { $0 > 0 ? $0 : nil } ?? (scheme == "https" ? 443 : 80))"

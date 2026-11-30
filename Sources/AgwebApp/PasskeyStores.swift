@@ -79,7 +79,8 @@ protocol PasskeyStore: Sendable {
 
 private let encoder: JSONEncoder = {
     let encoder = JSONEncoder()
-    // Full precision: the newest passkey for a site signs in when it names none, so two in one second must not tie.
+    // Full precision: the passkey used last (else the newest) for a site signs in when it names none, so two in one
+    // second must not tie.
     encoder.dateEncodingStrategy = .secondsSince1970
     encoder.outputFormatting = [.sortedKeys]
     return encoder

@@ -111,7 +111,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
         }
         // A little wider than its minimum to start with; the person's drag sets it after.
         split.splitView.setPosition(236, ofDividerAt: 0)
-        // Nothing takes the keyboard when the window first shows; AppKit would pick the address field.
+        // Nothing takes the keyboard when the window first shows; AppKit would pick a view of its own.
         window.initialFirstResponder = container
         // ⌘F's field over the page's top right corner, above the tabs, the dashboard and Settings.
         findBar.translatesAutoresizingMaskIntoConstraints = false
@@ -373,11 +373,11 @@ final class MainWindow: NSObject, NSWindowDelegate {
         return false
     }
 
-    // MARK: Menu and sidebar actions, all on the displayed tab
+    // MARK: Menu and sidebar actions
 
     @objc func newTab(_ sender: Any?) { model.onNewTab?(nil) }
 
-    /// Asks for a name and a profile, then opens the workspace with an empty tab, its address field focused.
+    /// Asks for a name and a profile, then opens the workspace with a blank tab and the palette asking for its address.
     @objc func newWorkspace(_ sender: Any?) {
         let taken = Set(model.workspaces.map(\.name))
         let name = NSTextField(string: (1...).lazy.map { "workspace-\($0)" }.first { !taken.contains($0) }!)
@@ -535,7 +535,6 @@ struct SidebarView: View {
                         if id == BrowserModel.settingsID {
                             settingsRow
                         } else if let tab = workspace.tabs.first(where: { $0.id == id }) {
-                            // The person's own workspaces have no agent tab: none of theirs is dimmed.
                             TabRow(tab: tab, driven: workspace.currentID == nil || tab.id == workspace.currentID, agent: workspace.currentID != nil,
                                    working: workspace.workingTabID == tab.id) { model.onCloseTab?(tab) }
                                 .tag(tab.id)
@@ -793,7 +792,7 @@ final class AgentWindow: NSWindow {
 
     /// While an agent's key or mouse press holds the keyboard (Browser.withKeyboard), another tab's page may not take
     /// it (WebKit asks for a page's focus() or a press into a field): WebKit would reset the agent's rich-editor caret
-    /// mid-word. The person's own clicks and keys, and the sidebar's fields, always get it.
+    /// mid-word. The person's own clicks and keys, and anything not a web view (the palette's and ⌘F's fields), always get it.
     var keyboardHolder: NSResponder?
     private var personEvents = 0
 

@@ -1,5 +1,6 @@
-// Function bodies for callAsyncJavaScript. They run in the isolated "agweb" content world, which shares the DOM
-// with the page but not its globals, so the page cannot see or clobber window.__agweb.
+// Function bodies for callAsyncJavaScript, and the user scripts the app adds at document start. Most run in the
+// isolated "agweb" content world, which shares the DOM with the page but not its globals, so the page cannot see or
+// clobber window.__agweb. The hooks, the shims, `evaluate` and the scripts reading the hooks' globals run in the page's.
 public enum PageScripts {
     /// Why an empty target fails; the page's `find` and the commands that read no target as the whole page share it.
     public static let emptyTarget = "the target is empty (an unset shell variable?); use a ref from snapshot (e12), role=…, text=… or CSS"
@@ -694,7 +695,7 @@ public enum PageScripts {
     return enough(await shown()) ? 'scrolled' : 'scrolled, but it is still not all in view: something clips or covers it';
     """
 
-    /// Whether a checkbox, radio or ARIA switch is checked, or why it can't be.
+    /// Whether a checkbox, radio or ARIA switch is checked; "none" for anything else.
     public static let checkedState = find + """
     const el = find(target);
     if (el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.type)) return el.checked ? 'checked' : 'unchecked';
@@ -1173,7 +1174,7 @@ public enum PageScripts {
     // Page world, document start, every frame. A page never writes the system clipboard itself: its writes go to the
     // app, which puts them on the person's clipboard after the person's click and on the workspace's own after an
     // agent's (ClipboardRouting.swift). Calls without a user gesture fail as WebKit's own do. Clipboard reads after an
-    // agent's input get the workspace's clipboard; the person's still go to WebKit, which refuses them (Model.swift).
+    // agent's input get the workspace's clipboard; the person's still go to WebKit, which refuses them (ClipboardRouting.swift).
     // execCommand('copy'/'cut') becomes a synthetic copy event, whose data, or else the selection, is what was copied.
     public static let clipboardHook = """
     (() => {

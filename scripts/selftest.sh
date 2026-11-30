@@ -1292,8 +1292,8 @@ lanes="$lanes proxy"
 
 mkdir -p "$dir/lanes"
 pids=
-# At most AGWEB_SELFTEST_LANES lanes at once (default: all; on CI, the runner's cores: its 3 cores stretch every
-# command, and checks timed against a page's timers fail): each of that many groups runs its lanes one after another.
+# At most AGWEB_SELFTEST_LANES lanes at once (default: all; on CI one: its 3-core runner stretches every command, and
+# with 3 lanes at once clipboard checks failed): each of that many groups runs its lanes one after another.
 max=${AGWEB_SELFTEST_LANES:-$([ -n "${AGWEB_CI:-}" ] && echo 1 || echo 1000)}
 n=0
 for name in $lanes; do eval "group_$((n % max))=\"\${group_$((n % max)):-} $name\""; n=$((n + 1)); done

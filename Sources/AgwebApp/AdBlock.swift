@@ -60,8 +60,9 @@ final class AdBlock {
     private var rules: [WKContentRuleList] = []
     /// `images` off: every image a page asks for (img, CSS backgrounds, icons) is blocked. An image opened directly is
     /// a document, not an image request, so it still loads. Five image-heavy sites, scrolled through: 2.6-2.8 GB with
-    /// images, 1.8-2.0 GB with this rule. WebKit's own `_setLoadsImagesAutomatically:` saved only 2.4 GB, and it defers
-    /// images rather than failing them, so a page's `new Image()` never fires load or error and its scripts wait.
+    /// images, 1.8-2.0 GB with this rule. WebKit's own `_setLoadsImagesAutomatically:` brought it only to 2.4 GB, and
+    /// it defers images rather than failing them, so a page's `new Image()` never fires load or error and its scripts
+    /// wait.
     private var noImages: WKContentRuleList?
     static let noImagesID = "agweb-no-images"
     /// Every content controller pages use (a workspace's, a reopened tab's own), with the workspace it belongs to.
@@ -151,7 +152,8 @@ final class AdBlock {
         return task
     }
 
-    /// Returns the lists that couldn't be fetched, if any; the rest are compiled without them.
+    /// Returns the lists that couldn't be fetched, if any; their copies from last time, where there are any, are
+    /// compiled with the rest.
     private func refresh(force: Bool) async throws -> String? {
         guard let store else { throw Failure("cannot open the rule store in \(folder.path)") }
         var changed = force || rules.isEmpty

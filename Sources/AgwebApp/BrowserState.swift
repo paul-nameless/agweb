@@ -63,8 +63,9 @@ extension Browser {
     }
 
     /// Defuddle is 780 KB, so it loads into a page's agent world only when `markdown` first runs there.
-    /// The markdown, and whether the page had no article so all of it was converted.
-    /// `huge`: the element count of a page too big to look for its article in (0 otherwise).
+    /// The markdown, and whether all of the page was converted (no article, or `all`). `kept` and `shown`: the
+    /// article's and the page's word counts; `hidden`: a target the page doesn't show; `dropped`: inline data: images
+    /// cut. `huge`: the element count of a page too big to look for its article in (0 otherwise).
     func pageText(_ tab: Tab, target: String?, all: Bool = false) async throws -> (markdown: String, whole: Bool, kept: Int, shown: Int, hidden: Bool, dropped: Int, huge: Int) {
         let frame = target.flatMap { tab.frameRefs[$0] }
         if try await tab.call("return typeof Defuddle", frame: frame) != "function" {

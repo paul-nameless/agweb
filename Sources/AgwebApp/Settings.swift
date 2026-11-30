@@ -41,7 +41,8 @@ enum TextSize: Int, CaseIterable {
 
     var title: String { ["Small", "Medium", "Large"][rawValue] }
     var sidebarRows: SidebarRowSize { [.small, .medium, .large][rawValue] }
-    /// For the dashboard, whose text styles macOS doesn't scale.
+    /// For fonts set in points, which macOS doesn't scale: the dashboard, the palette, the sidebar's buttons and
+    /// workspace names.
     var scale: CGFloat { [0.9, 1, 1.25][rawValue] }
 }
 
@@ -127,9 +128,9 @@ struct SettingsPage: View {
         .font(font(13))
         .controlSize(zoom >= 1.4 ? .large : zoom < 0.9 ? .small : .regular)
         .background(Color(nsColor: .windowBackgroundColor))
-        // Off first: AppKit may have taken the focus without SwiftUI knowing, leaving `searching` true.
         // A section picked by its address shows, not a search left in the field.
         .onChange(of: model.settingsSection) { query = "" }
+        // Off first: AppKit may have taken the focus without SwiftUI knowing, leaving `searching` true.
         .onChange(of: model.settingsFind) { searching = false; DispatchQueue.main.async { searching = true } }
         .onAppear {
             cli = CLIInstaller.status

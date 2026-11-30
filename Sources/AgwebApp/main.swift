@@ -186,7 +186,7 @@ private func makeMainMenu(target: MainWindow, installs: InstallActions, about: A
         .separator(),
         item("Close Tab", #selector(MainWindow.closeTab(_:)), "w", to: target),
     ])
-    // Nil targets: these travel the responder chain to the address field or the page.
+    // Nil targets (all but Find): these travel the responder chain to the address field or the page.
     submenu("Edit", [
         item("Undo", Selector(("undo:")), "z"),
         item("Redo", Selector(("redo:")), "z", [.command, .shift]),

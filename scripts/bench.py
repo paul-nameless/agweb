@@ -94,7 +94,7 @@ def processes(pids=None):
 
 def members(table, owner):
     """agweb (an app pid): the app and what macOS counts as its. Playwright: the daemon of our session and the
-    browser under it. The CLI call itself is left out of both; its CPU comes from getrusage."""
+    browser under it. The CLI call itself is left out of both; its CPU comes from wait4."""
     if isinstance(owner, int):
         return {pid for pid in table if pid == owner or responsible(pid) == owner}
     me = os.getpid()

@@ -241,7 +241,8 @@ public struct FilterConverter: Sendable {
         "ping": ["ping"], "beacon": ["ping"], "other": ["other"], "popup": ["popup"], "document": ["document"], "doc": ["document"],
         "subdocument": ["document"], "frame": ["document"],
     ]
-    /// What a filter with no type, or a negated one, applies to: uBO leaves pages and popups out of it.
+    /// What a filter with only negated types (~script) starts from, as uBO does: pages and popups left out, which
+    /// `$all` adds back. A filter with no type gets no resource-type, so WebKit applies it to every kind.
     static let defaultTypes = ["image", "style-sheet", "script", "font", "media", "fetch", "websocket", "ping", "other", "svg-document"]
 
     static func network(_ line: String) -> Parsed? {

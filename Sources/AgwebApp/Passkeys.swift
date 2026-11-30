@@ -13,7 +13,7 @@ struct PasskeyEntry: Identifiable {
     var id: String { passkey.id }
 }
 
-/// Where a workspace's passkeys live: its named profile's file, or the fresh workspace itself.
+/// Where a workspace's passkeys live: with its named profile's in `Passkeys.store`, or in the fresh workspace itself.
 enum PasskeyOwner {
     case profile(String)
     case workspace(Workspace)

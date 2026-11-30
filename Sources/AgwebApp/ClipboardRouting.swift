@@ -5,7 +5,8 @@ import AgwebCore
 /// Pages never write the system clipboard: an agent's click on a copy button would replace whatever the person
 /// copied. The page hook (PageScripts.clipboardHook) sends every write here instead, and the input the page is
 /// answering decides where it lands: after the person's own click or key in the tab, on the person's clipboard; after
-/// an agent's, or with no input yet, in the workspace's clipboard, which `agweb clipboard` reads and ⌘V pastes from.
+/// an agent's, in the workspace's clipboard, which `agweb clipboard` reads and ⌘V pastes from. With no recent input
+/// it is refused.
 /// Reads get the workspace's clipboard after an agent's input; the person's clipboard is never read.
 extension ConsoleSink: WKScriptMessageHandlerWithReply {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
@@ -27,11 +28,11 @@ extension Tab {
     /// the person's clipboard.
     var personDrives: Bool { personInputAt > agentInputAt }
 
-    /// The hook's write (triples) or read; the reply is "ok"/"denied" for a write, the triples or nil for a read
-    /// (nil: let WebKit answer, which refuses). The hook only calls with a user gesture, but any frame can post to the
-    /// handler itself, so: the input must be recent and the call must come from the main frame or the frame clicked
-    /// into (an ad's frame can't write or read), and a page reads back only its own origin's copy or what
-    /// `clipboard-set` gave (another site never sees what the agent copied elsewhere).
+    /// The hook's write (triples) or read; the reply is "ok"/"denied" for a write, the triples ([] when the workspace
+    /// clipboard is empty) or nil for a read (nil: let WebKit answer, which refuses). The hook only calls with a user
+    /// gesture, but any frame can post to the handler itself, so: the input must be recent and the call must come from
+    /// the main frame or the frame clicked into (an ad's frame can't write or read), and a page reads back only its own
+    /// origin's copy or what `clipboard-set` gave (another site never sees what the agent copied elsewhere).
     func clipboardCall(_ body: [String: Any], frame: WKFrameInfo) -> Any? {
         let person = personDrives
         guard Date().timeIntervalSince(person ? personInputAt : agentInputAt) < Self.clipboardWindow,

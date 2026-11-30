@@ -273,7 +273,7 @@ func finish(_ output: String, ok: Bool) -> Never {
 // Downloads nobody named land next to the agent's work, like screenshots, not in ~/Downloads.
 options["download-dir"] = absolute(options["download-dir"] ?? env["AGWEB_DOWNLOAD_DIR"].flatMap { $0.isEmpty ? nil : $0 } ?? ".agweb")
 
-/// A secret for `fill`, read here so the app never needs the caller's environment (pass's gpg agent, op and bw sessions).
+/// A secret for `fill`, `--basic-auth` or a proxy, read here so the app never needs the caller's environment (pass's gpg agent, op and bw sessions).
 /// Only its first line is used, as `pass show` prints it; failures never echo what the command printed.
 func secret(command: String?, file: String?) -> String {
     // Read only a little, so /dev/zero or a command like `yes` can't fill memory.
@@ -484,7 +484,8 @@ if !isServing(socket) {
         // -n with the root in its environment: an instance for exactly this root, whatever else runs.
         let launch = Process()
         launch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        // The selftest's: a shorter visible time after a command, install targets away from the person's, a local filter list.
+        // The selftest's: a shorter awake time after a command, install targets away from the person's, a local filter list
+        // and update feed, the passkey store and how long a page may ask, a short unload time.
         let passed = ["AGWEB_AWAKE_SECONDS", "AGWEB_HOME", "AGWEB_CLI_LINK", "AGWEB_ADBLOCK_LISTS", "AGWEB_UPDATE_FEED", "AGWEB_PASSKEY_STORE", "AGWEB_PASSKEY_SECONDS", "AGWEB_UNLOAD_SECONDS"].flatMap { name in env[name].map { ["--env", "\(name)=\($0)"] } ?? [] }
         launch.arguments = ["-g", "-n", "--env", "AGWEB_ROOT=\(Agweb.root.path)"] + passed + ["-a", app]
         try launch.run()

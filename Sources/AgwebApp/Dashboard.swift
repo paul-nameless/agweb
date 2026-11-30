@@ -154,7 +154,7 @@ struct UsageTotal: View {
             return "\(kind): \(sum(mine).label)"
         }
         return UsageText(usage: sum(usage.values))
-            // A little brighter than secondary, as the workspace names.
+            // A little brighter than secondary, as the workspace names are in dark mode.
             .font(.system(size: 12 * textSize.scale)).foregroundStyle(Color.primary.opacity(0.72))
             .lineLimit(1)
             .minimumScaleFactor(0.6)
@@ -240,7 +240,7 @@ private struct TabTile: View {
                     .padding(6)
                 }
             HStack(spacing: 6) {
-                // As in the sidebar: the agent's tab in the normal color, its other tabs dimmed.
+                // The agent's tab in the normal color, its other tabs dimmed (the sidebar dims none).
                 Text(tab.title.isEmpty ? (tab.url.isEmpty ? "New tab" : tab.url) : tab.title).lineLimit(1).truncationMode(.tail)
                     .foregroundStyle(driven || workspace.currentID == nil ? .primary : .secondary)
                 Spacer(minLength: 0)

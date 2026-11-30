@@ -3,7 +3,7 @@ import AgwebCore
 import Security
 import Synchronization
 
-/// Check for Updates and `agweb update`: only when the person asks, never on its own. Reads the latest GitHub
+/// Check for Updates and `agweb update`: only when asked, never on its own. Reads the latest GitHub
 /// release, and on request downloads its Agweb.dmg, checks the app in it is signed by the same Developer ID team as
 /// this one, swaps it in for this bundle and restarts, every workspace reopening.
 enum Updater {

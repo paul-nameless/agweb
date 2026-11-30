@@ -23,7 +23,8 @@ final class Browser {
     private var nextTabID = 1
     var saveTask: Task<Void, Never>?
     var dashboardTask: Task<Void, Never>?
-    /// The dashboard loop's wait; the window being shown again ends it early.
+    /// The usage loop's wait (startUsage); the dashboard opening or closing, or the window being shown again while it
+    /// is open, ends it early.
     var dashboardNap: Task<Void, Never>?
     var dashboardObserver: NSObjectProtocol?
     var dashboardRetake: Task<Void, Never>?
@@ -38,7 +39,7 @@ final class Browser {
     /// `screenshot --window` is taking the window: its displayed tab shows even while the window is covered.
     var windowShot = false
 
-    /// Tabs a person opens from the window, when no agent tab is displayed, live in this workspace.
+    /// Tabs a person opens from the window with no tab displayed, and links opened from other apps, live in this workspace.
     static let userWorkspace = "user"
 
     init() {
@@ -1242,8 +1243,8 @@ final class Browser {
     }
 
     /// Sends a key to the tab, held down for `hold` seconds when both phases are sent, as a finger holds it. The tab
-    /// is first responder only while WebKit takes the key, and gets the keyboard back right away, not after the
-    /// page settles: the person may be typing.
+    /// is first responder only while WebKit takes the key, and the keyboard goes back to whoever had it right away,
+    /// not after the page settles: the person may be typing.
     private func stroke(_ tab: Tab, _ combo: String, phases: [NSEvent.EventType] = [.keyDown, .keyUp], hold: Double,
                         then: () async throws -> Void = {}) async throws {
         try await withKeyboard(tab) { try await strokeHolding(tab, combo, phases: phases, hold: hold, then: then) }
@@ -2099,10 +2100,6 @@ final class Browser {
 
     // MARK: Output
 
-    /// Cloudflare passes some browsers at once and asks others to tick a checkbox, which sits in a closed shadow root
-    /// in a cross-origin frame: snapshot, markdown and click can't reach it, a native click at its spot can.
-    /// The checkbox appears by script after the load, so a reply right after goto may not have its spot yet.
-    /// `--basic-auth` on open or goto: the login for the URL's origin, its password hidden in replies from now on.
     /// Repeated --header "name: value" options, which the CLI joins with newlines.
     private func headers(_ options: [String: String]) throws -> [String: String] {
         var headers: [String: String] = [:]
@@ -2115,6 +2112,7 @@ final class Browser {
         return headers
     }
 
+    /// `--basic-auth` on open or goto: the login for the URL's origin, its password hidden in replies from now on.
     private func storeBasicAuth(_ options: [String: String], for url: URL, in workspace: Workspace) throws {
         guard let user = options["basic-auth"], let password = options["basic-auth-password"] else { return }
         guard let scheme = url.scheme, ["http", "https"].contains(scheme), let host = url.host else { throw Failure("--basic-auth needs an http or https URL") }
@@ -2151,6 +2149,9 @@ final class Browser {
         }
     }
 
+    /// Cloudflare passes some browsers at once and asks others to tick a checkbox, which sits in a closed shadow root
+    /// in a cross-origin frame: snapshot, markdown and click can't reach it, a native click at its spot can.
+    /// The checkbox appears by script after the load, so a reply right after goto may not have its spot yet.
     private func challengeNote(_ tab: Tab) async -> String {
         let start = "Cloudflare check. If it is still here after about 10 s, it waits for a click on its \"Verify you are human\" "
             + "checkbox, which snapshot and text can't see"
@@ -2160,7 +2161,6 @@ final class Browser {
         return start + ": mousemove \(Int(x.rounded())) \(Int(y.rounded())), then mousedown and mouseup. A named profile (-p) keeps the pass"
     }
 
-    /// The tab's back-forward list, oldest first, numbered from the current entry: -1 is where go-back leads.
     /// The tab's back-forward list, oldest first, numbered from the current entry: -1 is where go-back leads. Only the
     /// `limit` entries around the current one; WebKit keeps up to 100.
     private static func history(_ list: WKBackForwardList, length: Int?, limit: Int) -> String {

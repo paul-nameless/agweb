@@ -8,7 +8,7 @@ import Observation
     static let shared = ConfigStore()
     static let url = Agweb.root.appendingPathComponent("settings.json")
 
-    /// After a change through agweb (`config`, the Settings tab), so open tabs follow at once.
+    /// After a change to the file (`config`, the Settings tab, or a hand edit once noticed), so open tabs follow at once.
     @ObservationIgnored var onChange: (() -> Void)?
     /// Nil when the file can't be read: every setting is at its default and no named profile loads.
     @ObservationIgnored private var cached: ConfigFile? = ConfigFile()

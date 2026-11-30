@@ -31,7 +31,7 @@ extension MainWindow {
     /// The displayed tab's URL, or the Settings tab's address.
     var shownAddress: String {
         if model.settingsShown { return "agweb:settings/\(model.settingsSection)" }
-        // A new tab's blank page shows an empty field, ready to type in.
+        // A new tab's blank page shows an empty field, and the palette opens on it empty.
         let url = model.displayedTab?.url ?? ""
         return url == "about:blank" ? "" : url
     }
@@ -58,7 +58,7 @@ final class AddressField: NSTextField {
     }
 }
 
-/// Back, forward and reload beside the window's buttons, then the address field.
+/// Back, forward, reload and new tab beside the window's buttons, then the address field.
 struct SidebarChrome: View {
     let model: BrowserModel
     let field: NSTextField
@@ -154,7 +154,7 @@ private struct NavButtonFace: View {
     }
 }
 
-/// The window's own address field (its delegate, ⌘L and the agents' checks all use that one instance), at the
+/// The window's own address field (`MainWindow.urlField`, which installChrome sets up and keeps current), at the
 /// Settings text size.
 private struct FieldHost: NSViewRepresentable {
     let field: NSTextField
