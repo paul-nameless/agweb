@@ -225,14 +225,20 @@ private struct TabTile: View {
                     }
                 }
                 .overlay(alignment: .topLeading) {
-                    if tab.state != "visible" {
-                        Text(tab.state).font(.system(size: 10 * scale)).padding(.horizontal, 6).padding(.vertical, 2)
-                            .background(.regularMaterial, in: Capsule()).padding(6)
+                    // One mark for the person: the tab holds no page and loads it when opened (unloaded, or reopened at
+                    // launch and not shown since; Model.loadIfPending). Not by Tab.state: a blank new tab and one that kept
+                    // crashing are "not loaded" too, and opening them loads nothing. Hidden and suspended tabs come back at
+                    // once, so they get none; `agweb list` keeps every state for agents.
+                    if tab.unloaded || tab.pendingURL != nil {
+                        Image(systemName: "moon.zzz").font(.system(size: 13 * scale)).foregroundStyle(.secondary)
+                            .frame(width: 28 * scale, height: 28 * scale).background(.regularMaterial, in: Circle()).padding(6)
+                            .help("Not loaded, to save memory: loads when opened")
+                            .accessibilityLabel("Not loaded")
                     }
                 }
                 .overlay(alignment: .topTrailing) {
                     Button(action: close) {
-                        Image(systemName: "xmark").font(.system(size: 10 * scale, weight: .semibold)).frame(width: 22, height: 22)
+                        Image(systemName: "xmark").font(.system(size: 13 * scale, weight: .semibold)).frame(width: 28 * scale, height: 28 * scale)
                             .background(.regularMaterial, in: Circle())
                     }
                     .buttonStyle(.plain)
