@@ -8,36 +8,21 @@ Agent actions never activate the app, raise or focus its window, or pop anything
 
 ## Layout
 
-- `Sources/AgwebCore`: host-free code with unit tests.
-  - `PageScripts.swift`: the injected JS.
-  - `Output.swift`: reply shaping.
-  - `Commands.swift`: the command list; an unknown command or option points to help, with no guesses.
-  - `Motion.swift`: the human pointer and typing rhythm.
-  - `FilterList.swift`: filter lists to WebKit content rules.
-  - `Passkey.swift`: WebAuthn encoding and the public suffix check.
-  - `Config.swift`: the settings `agweb config` and the Settings tab change (one table: name, levels, values, help), which level's value applies (workspace, then its profile, then global, then default) and `settings.json`'s format.
-  - `ProxySpec.swift`: a profile's proxy URL.
-  - Also the socket protocol and address parsing.
+Each file opens with a comment on what it does and why; read that first. Where things live:
+
+- `Sources/AgwebCore`: host-free code with unit tests: the injected JS (`PageScripts.swift`), reply shaping (`Output.swift`), the command list (`Commands.swift`; an unknown command or option points to help, with no guesses), the human pointer and typing (`Motion.swift`), filter lists to WebKit content rules (`FilterList.swift`), WebAuthn and CTAP2 (`Passkey.swift`, `CTAP.swift`), the settings table and which level's value applies (`Config.swift`: workspace, its profile, global, default), the palette's matching (`Fuzzy.swift`), the socket protocol and address parsing.
 - `Sources/AgwebApp`: the app.
-  - `Browser.swift`: dispatches commands, one at a time per workspace, workspaces in parallel.
-  - `BrowserState.swift`: requests, routes, cookies and storage state.
-  - `Model.swift`: workspaces, tabs and named profiles (session cookies, locks).
-  - `Visibility.swift`: which tabs WebKit sees (`config set unload off` keeps a workspace's current tab running); turns off the secure input WebKit leaves on in the background.
-  - `SavedWorkspaces.swift`: saves and reopens workspaces, tabs, their sessionStorage and when each was last used.
-  - `Cleanup.swift`: closes workspaces and tabs unused for `close-unused-days` (7 by default), at launch and hourly, each in `<root>/logs/cleanup.log` (0600, with URLs).
-  - `Unload.swift`: ends the page process of a tab unused for `unload-minutes` (30 by default; 5 when macOS reports memory pressure), keeping its URL, title and history; the next command or display reloads it (a POST's result by its address, without resending the form). Never the displayed tab, one playing sound one can hear, or a workspace with `unload` off. `background-audio` on keeps a workspace's hidden tabs unmuted, and the person's Mute/Unmute Tab overrides it (Visibility.swift). In a tab whose process was unloaded or crashed, a form resubmission (back or forward onto a POST's result) is cancelled unless it is an explicit reload.
-  - `Dashboard.swift`: the ⌘D grid; `Thumbnails.swift`: its pictures, taken only while a tab is awake (as it goes hidden, after a tab loads, as an agent's command ends and for 25 s after, as the dashboard opens or comes back into view, at quit), never on a timer or by waking a suspended one; while the window can't be seen the dashboard does nothing.
-  - `ConfigStore.swift`: reads `settings.json` again when it changes on disk, and the value that applies to a workspace; `ConfigCommand.swift`: `agweb config`. Workspace values live in `workspaces.json` with their workspace.
-  - `PageSettings.swift`: the `back-forward-cache` and `autoplay` settings, both off by default to save memory, applied to each tab's own preferences at once through private WKPreferences setters. With the cache off, back or forward onto a POST's result is cancelled, as in an unloaded tab.
-  - `AdBlock.swift`: fetches uBlock Origin's lists every 4 days and puts the compiled rules on every content controller (where the `adblock` setting is on); also the `images` setting's one rule (off blocks every image request; an image opened directly still loads).
-  - `Input.swift`: synthesizes native events.
-  - `ClipboardRouting.swift`: a page's copy goes to the person's clipboard after their own click and to the workspace's after an agent's; pages never write the system clipboard themselves.
-  - `Passkeys.swift`: agweb's own passkey authenticator. `PageScripts.passkeyShim` sends a page's `navigator.credentials` requests to it; it answers only during or just after an agent's command or the person's click in that tab, for the origin WebKit reports.
-  - `PasskeyStores.swift`: passkeys per profile (Keychain, file, or in memory for a fresh workspace).
-  - `SecurityKey.swift`: a USB security key (YubiKey) beside agweb's passkeys, for profiles the person switched it on for in Settings (never an agent): sign-ups, and sign-ins no agweb passkey answers, go to the key, with the PIN and touch in a bar in the tab (`KeyCeremony`), and every step in `<root>/logs/security-key.log`. `SecurityKeyCTAP.swift` speaks CTAP2 over HID itself (framing, CBOR and PIN protocols in `AgwebCore/CTAP.swift`). WebKit's own client (`_WKWebAuthenticationPanel`, tried and dropped) made the person touch the key twice, once before the PIN; libfido2 from Homebrew can't load under the hardened runtime.
-  - `Recorder.swift`: records video.
-  - `Window.swift`: the window; no toolbar, and the title bar is see-through, so pages (and the dashboard and Settings) start at the window's top edge and WebKit insets them by nothing (`topInset`). `Toolbar.swift`: the sidebar's top (back, forward, reload and new tab beside the window's buttons, new tab dropped first when narrow; the address, edited in the palette), at the Settings text size; the CPU and memory total sits at the sidebar's foot, sampled every 5 s while the window can be seen. ⌘F's field floats over the page's top right corner. `Palette.swift`: a field with a list under it over the content area, filtered fzf-style (`AgwebCore/Fuzzy.swift`), for the person only: the tab switcher (⌃⇥ picks on letting go of ⌃, with no field; ⌘K, a menu item so a page's own ⌘K comes first, opens and closes it with a field to filter; the order is `BrowserModel.recentTabIDs`, tabs as shown, not as agents used them) and the address (⌘T shows a blank tab, then asks; ⌘L or a click on the sidebar's address for the shown one). Its other keys come first through a local event monitor; agents' keys never count. `Settings.swift`: the Settings tab (⌘,), native views over the content area as the dashboard is, a row in the sidebar where a new tab would go (`BrowserModel.settingsID`), closed with ⌘W.
+  - Commands: `Browser.swift` dispatches them, one at a time per workspace, workspaces in parallel; `BrowserState.swift` (requests, routes, cookies, storage state), `Input.swift` (native events), `Recorder.swift` (video).
+  - Workspaces and tabs: `Model.swift`, `SavedWorkspaces.swift` (saved and reopened, sessionStorage included), `Cleanup.swift` (`close-unused-days`), `Unload.swift` (`unload-minutes`), `Visibility.swift` (which tabs WebKit sees; releases the secure input WebKit leaves on in the background).
+  - Settings agents can change: `ConfigStore.swift` (`settings.json`, workspace values in `workspaces.json`), `ConfigCommand.swift` (`agweb config`), `PageSettings.swift` (`back-forward-cache`, `autoplay`), `AdBlock.swift` (`adblock`, and the `images` setting's rule).
+  - `ClipboardRouting.swift`: pages never write the system clipboard; a copy goes to the person's after their click, the workspace's after an agent's.
+  - Passkeys: `Passkeys.swift` (agweb's authenticator, answering only during or just after an agent's command or the person's click, for the origin WebKit reports), `PasskeyStores.swift`, `SecurityKey.swift` and `SecurityKeyCTAP.swift` (a YubiKey, which only the person switches on; WebKit's own client made them touch it twice, and Homebrew's libfido2 can't load under the hardened runtime).
+  - The window: `Window.swift` (no toolbar; the title bar is see-through, so pages start at the top edge, `topInset` 0), `Toolbar.swift` (the sidebar's top), `Palette.swift` (⌃⇥, ⌘K, ⌘T, ⌘L; the person's only), `FindBar.swift`, `Dashboard.swift` and `Thumbnails.swift` (⌘D), `Settings.swift` (the Settings tab, ⌘,).
 - `Sources/agweb`: the CLI. It launches the app with `open -g` when nobody holds the socket's lock, passing `AGWEB_ROOT` on.
+
+## Comments
+
+Comments carry what the code can't say: why it is this way, a constraint, a measurement, a WebKit or AppKit behaviour, an approach tried and dropped. Never restate what the code does. A change to code fixes or deletes its comments in the same commit: a wrong comment misleads the next agent more than a missing one, and reviews check for stale ones.
 
 ## Build and test
 
