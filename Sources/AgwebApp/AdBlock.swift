@@ -5,7 +5,8 @@ import WebKit
 /// Blocks ads and trackers with uBlock Origin's default lists, converted to WebKit content rules (FilterConverter).
 /// The lists are fetched every 4 days (EasyList's own expiry) and compiled in the background; until the first
 /// compile, and when one fails, pages load with the last good rules or none. On by default; the `adblock` setting
-/// turns it off for a workspace, a profile or everyone (Config).
+/// turns it off for a workspace, a profile or everyone (Config). The `images` setting's rule lives here too, as the
+/// only other content rule list.
 @MainActor
 final class AdBlock {
     static let shared = AdBlock()
@@ -57,6 +58,12 @@ final class AdBlock {
     }()
     private var state = State()
     private var rules: [WKContentRuleList] = []
+    /// `images` off: every image a page asks for (img, CSS backgrounds, icons) is blocked. An image opened directly is
+    /// a document, not an image request, so it still loads. Five image-heavy sites, scrolled through: 2.6-2.8 GB with
+    /// images, 1.8-2.0 GB with this rule. WebKit's own `_setLoadsImagesAutomatically:` saved only 2.4 GB, and it defers
+    /// images rather than failing them, so a page's `new Image()` never fires load or error and its scripts wait.
+    private var noImages: WKContentRuleList?
+    static let noImagesID = "agweb-no-images"
     /// Every content controller pages use (a workspace's, a reopened tab's own), with the workspace it belongs to.
     private let controllers = NSMapTable<WKUserContentController, Workspace>.weakToWeakObjects()
     private(set) var updating: Task<Void, Never>?
@@ -79,6 +86,10 @@ final class AdBlock {
             state = saved
         }
         loading = Task {
+            noImages = try? await store?.compileContentRuleList(
+                forIdentifier: Self.noImagesID,
+                encodedContentRuleList: #"[{"trigger":{"url-filter":".*","resource-type":["image"]},"action":{"type":"block"}}]"#)
+            apply()
             var found: [WKContentRuleList] = []
             for id in state.identifiers {
                 guard let list = try? await store?.contentRuleList(forIdentifier: id) else { found = []; break }
@@ -95,7 +106,7 @@ final class AdBlock {
 
     func attach(_ controller: WKUserContentController, to workspace: Workspace) {
         controllers.setObject(workspace, forKey: controller)
-        if workspace.blocksAds { rules.forEach(controller.add) }
+        lists(for: workspace).forEach(controller.add)
     }
 
     /// A setting changed (ConfigStore).
@@ -104,13 +115,18 @@ final class AdBlock {
         refreshIfDue()
     }
 
-    /// Puts the rules on every controller whose workspace blocks, and takes them off the rest; pages see it from
-    /// their next request. Nothing else in agweb uses content rule lists.
+    /// Puts the rules on every controller whose workspace blocks (ads, images), and takes them off the rest; pages see
+    /// it from their next request. Nothing else in agweb uses content rule lists.
     func apply() {
         for controller in controllers.keyEnumerator().allObjects as? [WKUserContentController] ?? [] {
             controller.removeAllContentRuleLists()
-            if controllers.object(forKey: controller)?.blocksAds == true { rules.forEach(controller.add) }
+            lists(for: controllers.object(forKey: controller)).forEach(controller.add)
         }
+    }
+
+    private func lists(for workspace: Workspace?) -> [WKContentRuleList] {
+        guard let workspace else { return [] }
+        return (workspace.blocksAds ? rules : []) + (workspace.loadsImages ? [] : noImages.map { [$0] } ?? [])
     }
 
     func refreshIfDue() {

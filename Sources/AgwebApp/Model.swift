@@ -1348,6 +1348,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// WebKit's private WKNavigationDelegate callback for content rule lists: the ad blocker stopped a load.
     @objc(_webView:contentRuleListWithIdentifier:performedAction:forURL:)
     func contentRuleList(_ webView: WKWebView, identifier: String, performedAction action: NSObject, forURL url: URL) {
+        // The `images` setting's rule isn't the ad blocker: `requests` would blame adblock, and the images would push
+        // its own blocked loads out of the 500 kept.
+        guard identifier != AdBlock.noImagesID else { return }
         let blockedLoad = NSSelectorFromString("blockedLoad")
         guard action.responds(to: blockedLoad) else { return }
         typealias GetBool = @convention(c) (AnyObject, Selector) -> Bool

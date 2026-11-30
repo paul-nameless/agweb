@@ -243,6 +243,8 @@ struct SettingsPage: View {
                 control: toggle(Settings.toggle("back-forward-cache"))),
             Row(id: "autoplay", symbol: "play.rectangle", title: "Video autoplay", detail: "Off, video and sound wait for a click.",
                 control: toggle(Settings.toggle("autoplay"))),
+            Row(id: "images", symbol: "photo", title: "Images", detail: "Off, pages load without them.",
+                control: toggle(Settings.toggle("images"))),
          ])]
     }
 

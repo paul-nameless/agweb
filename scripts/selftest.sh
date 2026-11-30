@@ -1373,7 +1373,7 @@ check "Settings shown (general)" goto agweb:settings
 fails "no Settings section bogus" goto agweb:settings/bogus
 check "Page" -w beta show
 
-echo "== config: a workspace's, a profile's and the global values, the narrowest winning; the back/forward cache restores a page with its state, autoplay lets pages start sound; with the cache off, back onto a form's result doesn't send it again"
+echo "== config: a workspace's, a profile's and the global values, the narrowest winning; the back/forward cache restores a page with its state, autoplay lets pages start sound, images off blocks a page's images; with the cache off, back onto a form's result doesn't send it again"
 b="http://127.0.0.1:$port"
 check "Page" -w pset open
 check "workspace pset: back-forward-cache  *on  *workspace  *Back and Forward restore" -w pset config set back-forward-cache on
@@ -1384,6 +1384,12 @@ check "Page" -w pset eval "() => { window.kept = 1 }"
 check "Unload one" -w pset goto "$b/un1.html"
 check "URL: $b/play.html" -w pset go-back
 check '^1$' -w pset --raw eval "String(window.kept)"
+# images off: a page's image requests are blocked from the next one, and back on they load.
+img="() => new Promise(r => { const i = new Image(); i.onload = () => r('loaded'); i.onerror = () => r('blocked'); i.src = '/el.png?' + Math.random() })"
+check "workspace pset: images  *off  *workspace  *pages' images" -w pset config set images off
+check '^blocked$' -w pset --raw eval "$img"
+check "workspace pset: images  *on  *default" -w pset config unset images
+check '^loaded$' -w pset --raw eval "$img"
 # Everyone else keeps the defaults.
 check "autoplay  *off  *default" config get autoplay --global
 check "workspace pset: back-forward-cache  *off  *default" -w pset config unset back-forward-cache

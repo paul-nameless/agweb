@@ -117,6 +117,7 @@ extension Workspace {
     private func isOn(_ name: String) -> Bool { setting(name)?.bool == true }
 
     var blocksAds: Bool { isOn("adblock") }
+    var loadsImages: Bool { isOn("images") }
     var unloads: Bool { isOn("unload") }
     var backgroundAudio: Bool { isOn("background-audio") }
     var keepsBackForward: Bool { isOn("back-forward-cache") }
