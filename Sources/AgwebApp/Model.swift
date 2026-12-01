@@ -234,7 +234,7 @@ final class Workspace: Identifiable {
     }
 
     /// Finishes the recording, if any, and describes the file.
-    func stopRecording() async throws -> String? {
+    func stopRecording() async throws -> Section? {
         guard let recorder else { return nil }
         self.recorder = nil
         return try await recorder.stop()

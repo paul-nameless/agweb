@@ -20,12 +20,20 @@ public struct Request: Codable, Sendable {
 
 public struct Response: Codable, Sendable {
     public var ok: Bool
-    public var output: String
+    /// The reply's parts (Output.swift); on a failure, the Tabs and Events it changed.
+    public var sections: [Section]?
+    /// Why it failed, without "Error: ".
+    public var error: String?
+    /// The whole reply as one markdown text, as agweb 0.9 sent it: a CLI newer than the running app says to restart it.
+    public var output: String?
 
-    public init(ok: Bool, output: String) {
+    public init(ok: Bool, sections: [Section], error: String? = nil) {
         self.ok = ok
-        self.output = output
+        self.sections = sections
+        self.error = error
     }
+
+    public static func failure(_ error: String, sections: [Section] = []) -> Response { Response(ok: false, sections: sections, error: error) }
 }
 
 public enum Agweb {
@@ -189,7 +197,7 @@ public func serve(path: String, handler: @escaping @Sendable (Request) async -> 
                     if let request = try? JSONDecoder().decode(Request.self, from: data) {
                         response = await handler(request)
                     } else {
-                        response = Response(ok: false, output: "malformed request")
+                        response = .failure("malformed request")
                     }
                     setTimeouts(client, seconds: 30)
                     writeAll(client, (try? JSONEncoder().encode(response)) ?? Data())

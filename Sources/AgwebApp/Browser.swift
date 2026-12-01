@@ -242,15 +242,15 @@ final class Browser {
 
     /// Finishes every recording, since an MP4 without its index is unplayable, and saves session cookies.
     /// Quits for the swapped-in app to start; returns what quitting saved (videos).
-    func restartAfterUpdate() async throws -> [String] {
+    func restartAfterUpdate() async throws -> [Section] {
         try Updater.relaunchAfterExit()
         let videos = await prepareToQuit()
         NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0.2)
         return videos
     }
 
-    func prepareToQuit() async -> [String] {
-        var videos: [String] = []
+    func prepareToQuit() async -> [Section] {
+        var videos: [Section] = []
         for workspace in model.workspaces { videos += await describeStop(workspace) }
         for tab in model.workspaces.flatMap(\.tabs) { await tab.captureSession() }
         await Profiles.saveSessionCookies()
@@ -260,11 +260,11 @@ final class Browser {
         return videos
     }
 
-    private func describeStop(_ workspace: Workspace) async -> [String] {
+    private func describeStop(_ workspace: Workspace) async -> [Section] {
         do {
             return try await workspace.stopRecording().map { [$0] } ?? []
         } catch {
-            return ["### Video\nrecording failed: \(error)"]
+            return [Section("Video", "recording failed: \(error)")]
         }
     }
 
@@ -343,7 +343,7 @@ final class Browser {
         let work = Task { @MainActor () -> Response in
             _ = await previous?.value
             self.waiting[workspace]?.removeAll { $0 === turn }
-            if let reason = turn.gaveUp { return Response(ok: false, output: reason) }
+            if let reason = turn.gaveUp { return .failure(reason) }
             turn.started = true
             self.running[workspace] = (request.command, Date())
             defer { self.running[workspace] = nil }
@@ -362,20 +362,20 @@ final class Browser {
         _ = await deadline.value
         // All on the main actor: nothing starts between these checks and giving up. With nothing running, its turn has
         // come.
-        if let reason = turn.gaveUp { return Response(ok: false, output: reason) }
+        if let reason = turn.gaveUp { return .failure(reason) }
         if turn.started || running[workspace] == nil { return await work.value }
         let what = running[workspace].map { "its \($0.command) has run \(Int(Date().timeIntervalSince($0.since))) s" } ?? ""
         if Self.runLate.contains(request.command) {
-            return Response(ok: true, output: "workspace \(workspace) is busy (\(what)), so \(request.command) waits its turn and runs when that ends")
+            return Response(ok: true, sections: [.bare("workspace \(workspace) is busy (\(what)), so \(request.command) waits its turn and runs when that ends")])
         }
-        turn.gaveUp = "Error: workspace \(workspace) is busy (\(what)), so \(request.command) did not run: a workspace runs one command at a time, in order; run it after that one ends"
+        turn.gaveUp = "workspace \(workspace) is busy (\(what)), so \(request.command) did not run: a workspace runs one command at a time, in order; run it after that one ends"
         // The ones queued behind it would run on a page it never prepared.
         for later in (waiting[workspace] ?? []).drop(while: { $0 !== turn }).dropFirst()
         where later.gaveUp == nil && !Self.runLate.contains(later.command) {
-            later.gaveUp = "Error: workspace \(workspace) is busy, and \(request.command) queued before \(later.command) did not run, so neither did it"
+            later.gaveUp = "workspace \(workspace) is busy, and \(request.command) queued before \(later.command) did not run, so neither did it"
             later.deadline?.cancel()
         }
-        return Response(ok: false, output: turn.gaveUp!)
+        return .failure(turn.gaveUp!)
     }
 
     /// Run late rather than give up, answering that they will: they end things (a workspace, a recording, the app) or don't use the workspace.
@@ -424,17 +424,16 @@ final class Browser {
         #endif
         let response: Response
         do {
-            var output = try await run(request)
-            // After the Page section's Title line; a page's own text can't hold "### Page\n" (text escapes it).
+            var sections = try await run(request)
+            // After the Page section's Title line.
             if let tab = model.workspaces.first(where: { $0.name == request.workspace })?.current, tab.challenged || tab.authWall != nil,
-               let page = output.range(of: "### Page\n", options: .backwards),
-               let title = output.range(of: "\n- Title: ", range: page.upperBound..<output.endIndex) {
-                var note = ""
-                if let wall = tab.authWall { note = authNote(tab, wall) } else { note = await challengeNote(tab) }
-                let end = output[title.upperBound...].firstIndex(of: "\n") ?? output.endIndex
-                output.insert(contentsOf: "\n- Note: " + note, at: end)
+               let page = sections.firstIndex(where: { $0.context && $0.key == "page" }) {
+                let note = if let wall = tab.authWall { authNote(tab, wall) } else { await challengeNote(tab) }
+                var lines = sections[page].text.components(separatedBy: "\n")
+                lines.insert("- Note: " + note, at: min(lines.count, (lines.firstIndex { $0.hasPrefix("- Title: ") } ?? 1) + 1))
+                sections[page].text = lines.joined(separator: "\n")
             }
-            response = Response(ok: true, output: Self.hide(secrets, in: output))
+            response = Response(ok: true, sections: hidden(sections))
         } catch {
             var message = "\(error)"
             // The ref's element is gone, so say what it was: the agent may have acted on it several replies ago.
@@ -444,14 +443,12 @@ final class Browser {
                 message.insert(contentsOf: " (\(label))", at: match.1.endIndex)
             }
             // A popup that opened meanwhile, or an alert: a success reply would have said so (describe), so a failure does too.
+            var sections: [Section] = []
             if let workspace = model.workspaces.first(where: { $0.name == request.workspace }), workspace.actedOn != nil {
-                if workspace.tabs.count > 1, workspace.tabsShown != tabsSeen(workspace) { message += "\n" + tabList(workspace) }
-                if let tab = workspace.actedOn, !tab.events.isEmpty {
-                    message += "\n### Events\n" + tab.events.map { "- \($0)" }.joined(separator: "\n")
-                    tab.events.removeAll()
-                }
+                if workspace.tabs.count > 1, workspace.tabsShown != tabsSeen(workspace) { sections.append(tabList(workspace)) }
+                if let tab = workspace.actedOn, !tab.events.isEmpty { sections.append(events(tab)) }
             }
-            response = Response(ok: false, output: Self.hide(secrets, in: "Error: " + message))
+            response = .failure(Self.hide(secrets, in: message), sections: hidden(sections))
         }
         // A fill or script may have moved a rich editor's caret: kept as it left it, for the next key (another tab taking
         // the keyboard meanwhile would make WebKit put it at the start).
@@ -464,7 +461,7 @@ final class Browser {
         return response
     }
 
-    private func run(_ request: Request) async throws -> String {
+    private func run(_ request: Request) async throws -> [Section] {
         let args = request.args
         let options = request.options
         func arg(_ i: Int, _ name: String) throws -> String {
@@ -485,7 +482,7 @@ final class Browser {
             }
             model.openSettings(section: section)
             mainWindow.showQuietly()
-            return "Settings shown (\(model.settingsSection))"
+            return [.bare("Settings shown (\(model.settingsSection))")]
         case "screenshot" where options["window"] != nil:
             // The whole window as the person sees it (sidebar, Settings, the dashboard, the page), for debugging agweb
             // itself; not in help or the skill.
@@ -501,12 +498,12 @@ final class Browser {
             let data = try await Task.detached(priority: .userInitiated) { try Self.encode(image, jpeg: jpeg, dpi: 72) }.value
             try FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
             try data.write(to: URL(fileURLWithPath: path))
-            return "### Screenshot\n\(path)"
+            return [Section("Screenshot", path)]
         case "dashboard":
             model.dashboardOpen = options["hide"] == nil
-            guard model.dashboardOpen else { return "dashboard hidden" }
+            guard model.dashboardOpen else { return [.bare("dashboard hidden")] }
             mainWindow.showQuietly()
-            guard let path = options["filename"] else { return "dashboard shown" }
+            guard let path = options["filename"] else { return [.bare("dashboard shown")] }
             // Pictures of the tabs an agent is on and of those without one first, then a moment for the grid to draw
             // them; at most 3 s, as tabs that don't answer (a minimized window, a stuck page) take 3 s each.
             _ = try? await withTimeout(3, "thumbnails") { await self.refreshThumbnails() }
@@ -524,7 +521,7 @@ final class Browser {
             let url = URL(fileURLWithPath: path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try png.write(to: url)
-            return "dashboard shown\n### Screenshot\n\(path)"
+            return [.bare("dashboard shown"), Section("Screenshot", path)]
         case "list":
             if options["json"] != nil {
                 let stamp = ISO8601DateFormatter()
@@ -536,15 +533,15 @@ final class Browser {
                           "state": tab.state, "asking": tab.asking ?? NSNull(), "lastUsed": stamp.string(from: tab.lastUsed)]
                      }]
                 }
-                return String(decoding: try JSONSerialization.data(withJSONObject: ["workspaces": list, "dashboard": model.dashboardOpen],
-                                                                   options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+                return [Section(nil, String(decoding: try JSONSerialization.data(withJSONObject: ["workspaces": list, "dashboard": model.dashboardOpen],
+                                                                                 options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self), key: "", format: .json)]
             }
-            if model.workspaces.isEmpty { return "no workspaces" }
+            if model.workspaces.isEmpty { return [.bare("no workspaces")] }
             // A tree: each profile, the workspaces on it, their tabs. A workspace has one profile for its life.
             let named = Dictionary(grouping: model.workspaces.filter { $0.profile != nil }, by: { $0.profile! })
             let groups = named.keys.sorted().map { ("profile \($0)", named[$0]!) }
                 + [("fresh profile (each workspace its own, in memory)", model.workspaces.filter { $0.profile == nil })]
-            return groups.filter { !$0.1.isEmpty }.map { title, workspaces in
+            return [.bare(groups.filter { !$0.1.isEmpty }.map { title, workspaces in
                 title + "\n" + workspaces.map { workspace in
                     "  - \(workspace.name) (\(workspace.tabs.count) tab\(workspace.tabs.count == 1 ? "" : "s"), used \(Clip.ago(Date().timeIntervalSince(workspace.lastUsed))))"
                         + workspace.tabs.enumerated().map { index, tab in
@@ -553,18 +550,18 @@ final class Browser {
                             return "\n    - \(index):\(current) [\(tab.currentTitle)](\(tab.currentURL)) (\(notes.joined(separator: ", ")))"
                         }.joined()
                 }.joined(separator: "\n")
-            }.joined(separator: "\n")
+            }.joined(separator: "\n"))]
         case "close-all":
-            var lines: [String] = []
+            var sections: [Section] = []
             for workspace in model.workspaces {
-                lines += await describeStop(workspace)
+                sections += await describeStop(workspace)
                 closeWorkspace(workspace)
-                lines.append("workspace \(workspace.name) closed")
+                sections.append(.bare("workspace \(workspace.name) closed"))
             }
-            return lines.isEmpty ? "no workspaces" : lines.joined(separator: "\n")
+            return sections.isEmpty ? [.bare("no workspaces")] : sections
         case "install-skill":
-            if options["check"] != nil { return SkillInstaller.agents.map { "\($0.name): \(SkillInstaller.status($0.folder))" }.joined(separator: "\n") }
-            return SkillInstaller.install().joined(separator: "\n")
+            if options["check"] != nil { return [.bare(SkillInstaller.agents.map { "\($0.name): \(SkillInstaller.status($0.folder))" }.joined(separator: "\n"))] }
+            return [.bare(SkillInstaller.install().joined(separator: "\n"))]
         case "adblock":
             // On or off is a setting: config set adblock.
             let workspace = model.workspaces.first { $0.name == request.workspace }
@@ -575,38 +572,38 @@ final class Browser {
                 await AdBlock.shared.update(force: true).value
             case let other?: throw Failure("adblock takes update or nothing, not \(other); on and off: agweb config set adblock on|off")
             }
-            return AdBlock.shared.status(for: workspace)
+            return [.bare(AdBlock.shared.status(for: workspace))]
         case "config":
-            return try await configCommand(request)
+            return [.bare(try await configCommand(request))]
         case "profile" where (args.first ?? "list") == "list":
             let names = Profiles.names
-            if names.isEmpty { return "no named profiles; open a workspace with -p NAME to create one" }
-            return names.map { name in
+            if names.isEmpty { return [.bare("no named profiles; open a workspace with -p NAME to create one")] }
+            return [.bare(names.map { name in
                 let users = model.workspaces.filter { $0.profile == name }.map(\.name)
                 return "- \(name)" + (Profiles.proxyNote(name).map { " (\($0))" } ?? "") + (users.isEmpty ? "" : ": " + users.joined(separator: ", "))
-            }.joined(separator: "\n")
+            }.joined(separator: "\n"))]
         case "profile" where args.first == "delete":
             let name = try arg(1, "name")
             let users = model.workspaces.filter { $0.profile == name }.map(\.name)
             guard users.isEmpty else { throw Failure("profile \(name) is in use by \(users.joined(separator: ", ")); close them first") }
             try await Profiles.delete(name)
-            return "profile \(name) deleted"
+            return [.bare("profile \(name) deleted")]
         case "profile":
             throw Failure("profile takes list or delete, not \(args[0]); a profile's proxy: agweb -p NAME config set proxy <url>")
         case "update":
             let release = try await Updater.latest()
-            guard Version.isNewer(release.version, than: Updater.current) else { return "agweb \(Updater.current) is the latest" }
+            guard Version.isNewer(release.version, than: Updater.current) else { return [.bare("agweb \(Updater.current) is the latest")] }
             if options["check"] != nil {
-                return "agweb \(release.version) is out (you have \(Updater.current)): \(release.page.absoluteString)\n"
-                    + (Updater.blocker() ?? "install it with: agweb update")
+                return [.bare("agweb \(release.version) is out (you have \(Updater.current)): \(release.page.absoluteString)\n"
+                    + (Updater.blocker() ?? "install it with: agweb update"))]
             }
             try await Updater.install(release)
-            return (["updated to \(release.version); agweb restarts and reopens every workspace"] + (try await restartAfterUpdate())).joined(separator: "\n")
+            return [.bare("updated to \(release.version); agweb restarts and reopens every workspace")] + (try await restartAfterUpdate())
         case "quit":
             let videos = await prepareToQuit()
             // Not from a main-queue block: terminate would spin the run loop inside it, starving the main queue.
             NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0.2)
-            return (["bye"] + videos).joined(separator: "\n")
+            return [.bare("bye")] + videos
         case "open":
             let workspace = try existingOrNewWorkspace(named: request.workspace, profile: options["profile"])
             if let refusal = Profiles.refusal(workspace.profile) { throw Failure(refusal) }
@@ -625,7 +622,7 @@ final class Browser {
                 let url = try Address.url(text)
                 try storeBasicAuth(options, for: url, in: workspace)
                 if let saved = try await goto(tab, url, headers: try headers(options), to: options["filename"]) {
-                    return "### Download\n\(saved)\n" + describe(tab)
+                    return [Section("Download", saved)] + describe(tab)
                 }
             } else {
                 try await tab.loadIfPending()
@@ -662,35 +659,35 @@ final class Browser {
             let off = Passkeys.shared.enabled ? "" : "\nPasskeys are off in Agweb's Settings: sites get no answer from agweb."
             let list = Passkeys.shared.list(owner)
             let key = Passkeys.shared.usesKey(owner) ? "\nSecurity keys on: sign-ups, and sign-ins none of these answer, go to the key plugged into this Mac (agweb passkey hardware)." : ""
-            if list.isEmpty { return "no passkeys in \(whose); a site's sign-up or \"add a passkey\" button creates one" + key + off }
+            if list.isEmpty { return [.bare("no passkeys in \(whose); a site's sign-up or \"add a passkey\" button creates one" + key + off)] }
             let date = Date.FormatStyle(date: .numeric, time: .shortened)
-            return "### Passkeys (\(whose))\n" + list.map { passkey in
+            return [Section("Passkeys (\(whose))", list.map { passkey in
                 "- \(passkey.id): \(passkey.label), created \(passkey.created.formatted(date))"
                     + (passkey.lastUsed.map { ", last used \($0.formatted(date))" } ?? "")
-            }.joined(separator: "\n") + key + off
+            }.joined(separator: "\n") + key + off, key: "passkeys")]
         case "passkey" where args.first == "hardware":
             // Status only: the person switches security keys on, in Settings.
             if let wanted = args.dropFirst().first, wanted != "status" {
                 throw Failure("only the person turns security keys \(wanted == "off" ? "off" : "on"), in Agweb's Settings ▸ Passkeys; agweb passkey hardware shows whether they're on")
             }
-            return Passkeys.shared.keyStatus(workspace)
+            return [.bare(Passkeys.shared.keyStatus(workspace))]
         case "passkey" where args.first == "delete":
             let id = try arg(1, "id")
             let removed = try Passkeys.shared.agentDelete(id, PasskeyOwner(workspace))
-            return "deleted the passkey for \(removed.label); the site still lists it until it's removed in the account's settings there"
+            return [.bare("deleted the passkey for \(removed.label); the site still lists it until it's removed in the account's settings there")]
         case "passkey":
             throw Failure("use: agweb passkey list | passkey delete <id> | passkey hardware")
         case "close":
             let video = await describeStop(workspace)
             closeWorkspace(workspace)
-            return (["workspace \(workspace.name) closed"] + video).joined(separator: "\n")
+            return [.bare("workspace \(workspace.name) closed")] + video
         case "dialog-accept", "dialog-dismiss":
             workspace.acceptDialogs = request.command == "dialog-accept"
             workspace.promptText = workspace.acceptDialogs ? args.first : nil
-            return "confirm() and prompt() will be \(workspace.acceptDialogs ? "accepted" : "dismissed")"
-                + (workspace.promptText.map { "; prompt() gets \($0.debugDescription)" } ?? "")
+            return [.bare("confirm() and prompt() will be \(workspace.acceptDialogs ? "accepted" : "dismissed")"
+                + (workspace.promptText.map { "; prompt() gets \($0.debugDescription)" } ?? ""))]
         case "tab-list":
-            return tabList(workspace)
+            return [tabList(workspace, context: false)]
         case "tab-new":
             let tab = addTab(to: workspace)
             if let url = args.first {
@@ -698,21 +695,21 @@ final class Browser {
                 let address = try Address.url(url)
                 workspace.working(on: tab)
                 if let saved = try await goto(tab, address, to: options["filename"]) {
-                    return "### Download\n\(saved)\n" + describe(tab)
+                    return [Section("Download", saved)] + describe(tab)
                 }
                 // The list shows where it landed; left pending, the note would sit by the next command's URL.
                 tab.events.removeAll { $0.hasPrefix("redirected") }
             }
-            return tabList(workspace)
+            return [tabList(workspace, context: false)]
         case "tab-select":
             drive(try tabAt(try arg(0, "index"), in: workspace))
-            return tabList(workspace)
+            return [tabList(workspace, context: false)]
         case "tab-close":
             guard let tab = try args.first.map({ try tabAt($0, in: workspace) }) ?? workspace.current else {
                 throw Failure("no tab to close")
             }
             closeTab(tab)
-            return tabList(workspace)
+            return [tabList(workspace, context: false)]
         case "video-start":
             if let recorder = workspace.recorder { throw Failure("already recording to \(recorder.url.path); run video-stop first") }
             let maxIdle = try options["max-idle"].map { text -> Double in
@@ -726,10 +723,10 @@ final class Browser {
             }
             let recorder = try Recorder(workspace: workspace, url: URL(fileURLWithPath: try arg(0, "path")), maxIdle: maxIdle, frameSize: size)
             workspace.recorder = recorder
-            return "recording \(workspace.name) to \(recorder.url.path)"
+            return [.bare("recording \(workspace.name) to \(recorder.url.path)")]
         case "video-stop":
             guard let video = try await workspace.stopRecording() else { throw Failure("not recording; run video-start") }
-            return video
+            return [video]
         case "show":
             // Shows the agent's tab inside the window; never raises or activates the app.
             guard let tab = workspace.current else { throw Failure("workspace has no tabs") }
@@ -746,14 +743,14 @@ final class Browser {
             route.contentType = options["content-type"]
             route.headers = try headers(options)
             workspace.routes = workspace.routes.filter { $0.pattern != route.pattern } + [route]
-            return "fetch and XHR calls matching \(route.pattern) get \(route.status ?? 200)\n" + routeList(workspace)
+            return routeList(workspace, after: "fetch and XHR calls matching \(route.pattern) get \(route.status ?? 200)")
         case "route-list":
             return routeList(workspace)
         case "media":
             if args.first == "off" {
                 for kind in ["camera", "mic"] { workspace.setMedia(kind, nil) }
                 injectDevices(workspace)
-                return workspace.describeMedia()
+                return [.bare(workspace.describeMedia())]
             }
             if let other = args.first { throw Failure("media takes FILE, --camera FILE, --mic FILE, off or nothing, not \(other)") }
             var chosen: [String: FakeDevices.Source] = [:]
@@ -764,7 +761,7 @@ final class Browser {
             }
             for (kind, source) in chosen { workspace.setMedia(kind, source) }
             injectDevices(workspace)
-            return workspace.describeMedia()
+            return [.bare(workspace.describeMedia())]
         case "geolocation":
             switch args.first {
             case nil: break
@@ -783,22 +780,22 @@ final class Browser {
                 workspace.geolocation = Geolocation(latitude: latitude, longitude: longitude, accuracy: accuracy)
                 injectDevices(workspace)
             }
-            guard let at = workspace.geolocation else { return "no geolocation set; pages are refused a position" }
-            return "geolocation: \(at.latitude), \(at.longitude) (accuracy \(Int(at.accuracy)) m)"
+            guard let at = workspace.geolocation else { return [.bare("no geolocation set; pages are refused a position")] }
+            return [.bare("geolocation: \(at.latitude), \(at.longitude) (accuracy \(Int(at.accuracy)) m)")]
         case "unroute":
             let before = workspace.routes.count
             workspace.routes = args.first.map { pattern in workspace.routes.filter { $0.pattern != pattern } } ?? []
-            return "removed \(before - workspace.routes.count) routes\n" + routeList(workspace)
+            return routeList(workspace, after: "removed \(before - workspace.routes.count) routes")
         case "cookie-list", "cookie-get", "cookie-set", "cookie-delete", "cookie-clear":
-            return try await cookies(request, in: workspace)
+            return [.bare(try await cookies(request, in: workspace))]
         case "clipboard":
             return workspace.clipboard?.describe()
-                ?? "### Result\n\"\"\n### Events\n- the workspace clipboard is empty: no page here copied anything yet (clipboard-set <text> puts text there)"
+                ?? [.result("\"\"", format: .json), Section("Events", "- the workspace clipboard is empty: no page here copied anything yet (clipboard-set <text> puts text there)", context: true)]
         case "clipboard-set":
             guard args.count == 1 else { throw Failure("clipboard-set takes one text; quote it: agweb clipboard-set 'two words'") }
             let text = try arg(0, "text")
             workspace.clipboard = Clip(items: [Clip.Item(type: "text/plain", value: text)], source: "clipboard-set")
-            return "the workspace clipboard holds \(text.count) characters: press Meta+v pastes them at the focus, and the page's clipboard reads get them"
+            return [.bare("the workspace clipboard holds \(text.count) characters: press Meta+v pastes them at the focus, and the page's clipboard reads get them")]
         default:
             break
         }
@@ -849,7 +846,7 @@ final class Browser {
             let url = try Address.url(try arg(0, "url"))
             try storeBasicAuth(options, for: url, in: workspace)
             if let saved = try await goto(tab, url, headers: try headers(options), to: options["filename"]) {
-                return "### Download\n\(saved)\n" + describe(tab)
+                return [Section("Download", saved)] + describe(tab)
             }
         case "reload":
             // Before the call: WebKit may ask about the navigation before reload() returns.
@@ -866,7 +863,7 @@ final class Browser {
             // WebKit leaves out, and go-back skips, a page that moved on or pushed an entry by script without a click.
             let length = (try? await tab.call("return String(history.length)", world: .page, timeout: 2)).flatMap { Int($0) }
             guard let limit = Int(options["max-results"] ?? "10"), limit > 0 else { throw Failure("--max-results is a number above 0") }
-            return describe(tab) + "\n" + Self.history(webView.backForwardList, length: length, limit: limit)
+            return describe(tab) + [Self.history(webView.backForwardList, length: length, limit: limit)]
         case "snapshot":
             let target = args.first ?? ""
             // --filename (the CLI writes the file) takes every line; past the cap it isn't kept for diffs, which compare capped trees.
@@ -882,12 +879,12 @@ final class Browser {
             let tree = snapshot.tree
             // Refs last as long as their element, so a line that didn't change is the same element.
             if options["diff"] != nil, let last, last.doc == snapshot.doc {
-                return describe(tab) + "\n### Changes\n" + (Snapshot.diff(from: last.tree, to: tree) ?? "no changes since the last snapshot")
+                return describe(tab) + [Section("Changes", Snapshot.diff(from: last.tree, to: tree) ?? "no changes since the last snapshot", format: .lines)]
             }
             let note = options["diff"] != nil ? "no earlier snapshot of this page, so this is all of it" : nil
-            return describe(tab, note: note) + "\n### Snapshot\n" + (tree.isEmpty ? "(nothing visible)" : tree)
+            return describe(tab, note: note) + [Section("Snapshot", tree.isEmpty ? "(nothing visible)" : tree)]
         case "ask":
-            return try await ask(tab, try arg(0, "message"), args.count > 1 ? args[1] : nil, options) + "\n" + describe(tab)
+            return [.result(try await ask(tab, try arg(0, "message"), args.count > 1 ? args[1] : nil, options))] + describe(tab)
         case "find":
             let query = try arg(0, "text")
             guard let max = Int(options["max-results"] ?? "20"), max > 0 else { throw Failure("--max-results is a number above 0") }
@@ -902,7 +899,7 @@ final class Browser {
                 let more = lines.last.flatMap { $0.hasPrefix("- (") && $0.hasSuffix("more; --max-results to see them)") ? $0 : nil }
                 lines = lines.prefix(PageScripts.maxSnapshotLines) + ["- (cut at \(PageScripts.maxSnapshotLines) lines; find --filename saves every match)"] + (more.map { [$0] } ?? [])
             }
-            return describe(tab) + "\n### Found\n\(found.matches) line\(found.matches == 1 ? "" : "s") matching \(query.debugDescription)\n" + lines.joined(separator: "\n")
+            return describe(tab) + [Section("Found", "\(found.matches) line\(found.matches == 1 ? "" : "s") matching \(query.debugDescription)\n" + lines.joined(separator: "\n"), format: .lines)]
         case "markdown":
             let all = options["all"] != nil
             let text = try await pageText(tab, target: args.first, all: all)
@@ -917,7 +914,7 @@ final class Browser {
             let images = text.dropped == 0 ? nil
                 : "\(text.dropped) inline image\(text.dropped == 1 ? "" : "s") shortened to alt text (data: URLs); snapshot lists them with refs to screenshot"
             let notes = [note, images].compactMap { $0 }
-            return "### Result\n" + Output.demoteTitles(text.markdown) + "\n" + describe(tab, note: notes.isEmpty ? nil : notes.joined(separator: "; "))
+            return [.result(text.markdown)] + describe(tab, note: notes.isEmpty ? nil : notes.joined(separator: "; "))
         case "click", "dblclick":
             try await click(tab, target: try arg(0, "target"), button: try MouseButton(args.count > 1 ? args[1] : nil), js: options["js"] != nil,
                             forUpload: false, instant: instant, clicks: request.command == "dblclick" ? 2 : 1, refuseCovered: coverPatience(options))
@@ -988,12 +985,12 @@ final class Browser {
                 // The click may have done something else (opened a dialog): the agent's snapshot is then stale.
                 let changed = await changes(tab, urlBefore: urlBefore)
                 throw Failure("no file chooser opened; the click on \(target) went through" + (changed.isEmpty ? "" : " and the page changed")
-                              + "; target the <input type=file> or the button that opens it" + changed)
+                              + "; target the <input type=file> or the button that opens it" + (changed.isEmpty ? "" : "\n" + Output.markdown(changed)))
             }
             await tab.settle()
         case "download":
-            return "### Download\n" + (try await download(tab, target: try arg(0, "target"), to: options["filename"], js: options["js"] != nil, instant: instant,
-                                                         refuseCovered: coverPatience(options))) + "\n" + describe(tab)
+            return [Section("Download", try await download(tab, target: try arg(0, "target"), to: options["filename"], js: options["js"] != nil, instant: instant,
+                                                           refuseCovered: coverPatience(options)))] + describe(tab)
         case "fill", "select":
             let secret = options["secret"] != nil
             if secret { secrets.insert(try arg(1, "text")) }
@@ -1058,12 +1055,12 @@ final class Browser {
             // `location.href = …` returns before the page goes; the next command must see the new one, not the old.
             try? await Task.sleep(for: .milliseconds(50))
             if tab.webView.isLoading { await tab.settle() }
-            return "### Result\n\(result)\n" + describe(tab)
+            return [.result(result, format: .json)] + describe(tab)
         case "scroll-into-view":
             let target = try arg(0, "target")
             let result = try await reveal(tab, target, instant: instant)
             if result == "no size" { throw Failure("\(target) has no size on screen") }
-            return "### Result\n\(result)\n" + describe(tab)
+            return [.result(result)] + describe(tab)
         case "highlight":
             guard options["hide"] != nil || !args.isEmpty else { throw Failure("missing <target>") }
             _ = try await tab.call(PageScripts.highlight, ["target": args.first ?? "", "hide": options["hide"] != nil, "style": options["style"] ?? ""])
@@ -1086,7 +1083,7 @@ final class Browser {
                let below = Int(try await tab.call("return String(document.documentElement.scrollHeight - scrollY - innerHeight)", world: .page)), below > 0 {
                 note = "the page continues \(below) px below the viewport: --full-page for all of it, markdown eN to read a long element"
             }
-            return "### Screenshot\n\(path)\n" + describe(tab, note: note)
+            return [Section("Screenshot", path)] + describe(tab, note: note)
         case "wait":
             let (result, found) = try await wait(tab, args.first, options)
             // A wait --url can end mid-redirect, and the snapshot for Changes would stall on the next page.
@@ -1096,9 +1093,9 @@ final class Browser {
             if found !== tab {
                 found.events.insert(contentsOf: tab.events, at: 0)
                 tab.events.removeAll()
-                return result + "\n" + describe(found)
+                return [.result(result)] + describe(found)
             }
-            return result + "\n" + describe(tab) + (await changes(tab, urlBefore: urlBefore))
+            return [.result(result)] + describe(tab) + (await changes(tab, urlBefore: urlBefore))
         case "emulate":
             let scheme = options["color-scheme"], device = options["device"]?.lowercased()
             guard scheme != nil || device != nil else { throw Failure("use: agweb emulate --color-scheme=dark|light|auto | --device=iphone|off") }
@@ -1116,7 +1113,7 @@ final class Browser {
         case "pdf":
             let path = try options["filename"] ?? { throw Failure("missing --filename") }()
             try await pdf(tab, to: URL(fileURLWithPath: path), singlePage: options["single-page"] != nil, paper: options["format"])
-            return "### PDF\n\(path)\n" + describe(tab)
+            return [Section("PDF", path)] + describe(tab)
         case "resize":
             guard let width = Int(try arg(0, "w")), let height = Int(try arg(1, "h")), (100...8192).contains(width), (100...8192).contains(height) else {
                 throw Failure("use: agweb resize <w> <h>, each 100 to 8192 CSS pixels")
@@ -1132,15 +1129,15 @@ final class Browser {
             let lines = tab.console.filter { rank[String($0.prefix { $0 != ":" })] ?? 1 >= minimum }
             tab.unreadErrors = 0
             if options["clear"] != nil { tab.console.removeAll() }
-            return lines.isEmpty ? "no console messages" : lines.joined(separator: "\n")
+            return [.bare(lines.isEmpty ? "no console messages" : lines.joined(separator: "\n"))]
         case "requests":
             return try await requestList(tab, filter: options["filter"], includeStatic: options["static"] != nil, clear: options["clear"] != nil)
         case "request", "request-headers", "request-body", "response-headers", "response-body":
             return try requestDetail(tab, try arg(0, "n"), part: request.command)
         case "state-save":
-            return "### Result\n" + (try await stateSave(workspace)) + "\n" + describe(tab)
+            return [.result(try await stateSave(workspace), format: .json)] + describe(tab)
         case "state-load":
-            return try await stateLoad(workspace, json: try arg(0, "state"))
+            return [.bare(try await stateLoad(workspace, json: try arg(0, "state")))]
         default:
             throw Failure(Commands.unknown(request.command))
         }
@@ -1519,7 +1516,7 @@ final class Browser {
             // A recording shows the whole wait: the agent paused so the viewer can read something.
             tab.workspace.recorder?.hold(ms / 1000)
             try await Task.sleep(for: .milliseconds(ms))
-            return ("### Result\nwaited \(Int(ms)) ms", tab)
+            return ("waited \(Int(ms)) ms", tab)
         }
         guard let condition = condition(tab, arg, options) else {
             throw Failure("use: agweb wait <ms> | <target> [--gone] | --text=… | --url=… | --load  [--timeout=ms]")
@@ -1527,7 +1524,7 @@ final class Browser {
         let waited: Double
         do {
             waited = try await poll(timeout, condition.what, condition.check)
-            if condition.matched() !== tab { return ("### Result\nwaited \(String(format: "%.1f", waited)) s for \(condition.what)\(elsewhere(condition.matched(), tab))", condition.matched()) }
+            if condition.matched() !== tab { return ("waited \(String(format: "%.1f", waited)) s for \(condition.what)\(elsewhere(condition.matched(), tab))", condition.matched()) }
         } catch let error as Failure where error.description.hasPrefix("timed out") && arg != nil && options["gone"] == nil {
             guard let arg else { throw error }
             // Why the target still misses: a role= miss lists that role's visible elements, so the next try needs no snapshot.
@@ -1543,11 +1540,11 @@ final class Browser {
         // The first check runs before any sleep: an agent expecting new text usually matched old text.
         if waited < 0.1 {
             if let arg, options["gone"] != nil {
-                return ("### Result\nalready true when wait started: nothing visible matches \(arg). If it was on screen, the selector is off (text=\"...\" is the element's whole text)", tab)
+                return ("already true when wait started: nothing visible matches \(arg). If it was on screen, the selector is off (text=\"...\" is the element's whole text)", tab)
             }
-            return ("### Result\nalready true when wait started: \(condition.what)", tab)
+            return ("already true when wait started: \(condition.what)", tab)
         }
-        return ("### Result\nwaited \(String(format: "%.1f", waited)) s for \(condition.what)", tab)
+        return ("waited \(String(format: "%.1f", waited)) s for \(condition.what)", tab)
     }
 
     /// What `wait` and `ask` wait for: a target to show (or go), text, a URL, or a quiet network; nil if none.
@@ -1638,7 +1635,7 @@ final class Browser {
         let how = done.on ? "the person clicked Done"
             : wall.map { "\($0) no longer asks for a login (the person didn't need to click Done)" }
             ?? "\(condition?.what ?? "")\(found) (the person didn't need to click Done)"
-        return "### Result\n\(how) after \(String(format: "%.0f", waited)) s"
+        return "\(how) after \(String(format: "%.0f", waited)) s"
     }
 
     /// Checks every 100 ms until `check` holds; the seconds it took.
@@ -2184,8 +2181,8 @@ final class Browser {
 
     /// The tab's back-forward list, oldest first, numbered from the current entry: -1 is where go-back leads. Only the
     /// `limit` entries around the current one; WebKit keeps up to 100.
-    private static func history(_ list: WKBackForwardList, length: Int?, limit: Int) -> String {
-        guard let current = list.currentItem else { return "### History\n(empty: the tab has loaded nothing)" }
+    private static func history(_ list: WKBackForwardList, length: Int?, limit: Int) -> Section {
+        guard let current = list.currentItem else { return Section("History", "(empty: the tab has loaded nothing)", format: .lines) }
         let back = list.backList, entries = back + [current] + list.forwardList
         let hidden = (length ?? 0) - entries.count
         // Centred on the current entry, sliding to the ends of the list when one side runs short.
@@ -2197,35 +2194,41 @@ final class Browser {
             return "- \(offset > 0 ? "+" : "")\(offset)\(offset == 0 ? " (current)" : ""): [\(item.title ?? "")](\(item.url.absoluteString))\(redirect)"
         }
         let left = [earlier > 0 ? "\(earlier) earlier" : nil, later > 0 ? "\(later) later" : nil].compactMap { $0 }
-        return "### History\n" + lines.joined(separator: "\n")
+        return Section("History", lines.joined(separator: "\n")
             + (left.isEmpty ? "" : "\n- Note: \(left.joined(separator: " and ")) not shown; --max-results=100 for all")
-            + (hidden > 0 ? "\n- Note: \(hidden) more entr\(hidden == 1 ? "y is" : "ies are") hidden and skipped by go-back: pages that moved on by script without a click" : "")
+            + (hidden > 0 ? "\n- Note: \(hidden) more entr\(hidden == 1 ? "y is" : "ies are") hidden and skipped by go-back: pages that moved on by script without a click" : ""), format: .lines)
     }
 
-    private func describe(_ tab: Tab, note: String? = nil) -> String {
-        var out = "### Page\n- URL: \(tab.currentURL)\n- Title: \(tab.currentTitle)"
-        if let note { out += "\n- Note: \(note)" }
+    private func describe(_ tab: Tab, note: String? = nil) -> [Section] {
+        var page = "- URL: \(tab.currentURL)\n- Title: \(tab.currentTitle)"
+        if let note { page += "\n- Note: \(note)" }
         if windowHidden {
-            out += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (agweb show brings it back: only if they said to)"
+            page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (agweb show brings it back: only if they said to)"
                 : "the window is closed; pages are frozen between commands (agweb show)")
         }
+        if tab.unreadErrors > 0 {
+            page += "\n- Console: \(tab.unreadErrors) new error\(tab.unreadErrors == 1 ? "" : "s") (agweb console error)"
+            tab.unreadErrors = 0
+        }
+        var out = [Section("Page", page, format: .fields, context: true)]
         // Only when the tabs changed since the agent last saw them: a popup opened, a tab closed, another is current.
         // A --raw reply drops the list, so it doesn't count as seen.
         let workspace = tab.workspace
         if workspace.tabs.count > 1, workspace.tabsShown != tabsSeen(workspace) {
             let saved = workspace.tabsShown
-            out += "\n" + tabList(workspace)
+            out.append(tabList(workspace))
             if workspace.rawReply { workspace.tabsShown = saved }
         }
         if !tab.events.isEmpty {
-            out += "\n### Events\n" + tab.events.map { "- \($0)" }.joined(separator: "\n")
-            tab.events.removeAll()
-        }
-        if tab.unreadErrors > 0 {
-            out += "\n- Console: \(tab.unreadErrors) new error\(tab.unreadErrors == 1 ? "" : "s") (agweb console error)"
-            tab.unreadErrors = 0
+            out.append(events(tab))
         }
         return out
+    }
+
+    /// What happened in the tab since the last reply (a popup, an alert, a redirect); said once.
+    private func events(_ tab: Tab) -> Section {
+        defer { tab.events.removeAll() }
+        return Section("Events", tab.events.map { "- \($0)" }.joined(separator: "\n"), context: true)
     }
 
     private final class PrintDone: NSObject {
@@ -2234,6 +2237,14 @@ final class Browser {
         @objc func printOperationDidRun(_ operation: NSPrintOperation, success: Bool, contextInfo: UnsafeMutableRawPointer?) {
             self.success = success
             finished = true
+        }
+    }
+
+    private func hidden(_ sections: [Section]) -> [Section] {
+        sections.map { section in
+            var section = section
+            section.text = Self.hide(secrets, in: section.text)
+            return section
         }
     }
 
@@ -2271,7 +2282,7 @@ final class Browser {
     /// The fetch/XHR calls an action started, and how the page tree differs from the one the agent last saw, so it
     /// rarely needs a snapshot after acting. The tree is compared only once the agent has taken a snapshot of this
     /// document; the new tree becomes the baseline, so the next action reports only its own changes.
-    private func changes(_ tab: Tab, urlBefore: String) async -> String {
+    private func changes(_ tab: Tab, urlBefore: String) async -> [Section] {
         var out: [String] = []
         // Only finished calls are listed: an action waits for its own, a wait may end with one in flight.
         let calls = tab.requests.filter { ($0["start"] as? Double ?? 0) >= tab.commandStart }
@@ -2298,7 +2309,7 @@ final class Browser {
         } else if tab.currentURL != urlBefore {
             out.append("- navigated: snapshot for the new page")
         }
-        return out.isEmpty ? "" : "\n### Changes\n" + out.joined(separator: "\n")
+        return out.isEmpty ? [] : [Section("Changes", out.joined(separator: "\n"), format: .lines)]
     }
 
     /// Commands whose first argument is an element to act on (drag: both), which they wait for.
@@ -2308,11 +2319,12 @@ final class Browser {
 
     private func tabsSeen(_ workspace: Workspace) -> [Int] { workspace.tabs.map(\.id) + [workspace.currentID ?? -1] }
 
-    private func tabList(_ workspace: Workspace) -> String {
+    /// The workspace's tabs: the answer to tab-list and its kin, otherwise part of the page around a reply.
+    private func tabList(_ workspace: Workspace, context: Bool = true) -> Section {
         workspace.tabsShown = tabsSeen(workspace)
-        return "### Tabs\n" + workspace.tabs.enumerated().map { index, tab in
+        return Section("Tabs", workspace.tabs.enumerated().map { index, tab in
             let current = tab.id == workspace.currentID ? " (current)" : ""
             return "- \(index):\(current) [\(tab.currentTitle)](\(tab.currentURL))" + (tab.state == "visible" ? "" : " (\(tab.state))")
-        }.joined(separator: "\n")
+        }.joined(separator: "\n"), format: .fields, context: context)
     }
 }

@@ -61,12 +61,12 @@ public struct Clip: Equatable, Sendable {
     }
 
     /// The `clipboard` reply: the text as a JSON string (what --raw prints), then where it came from and what else it holds.
-    public func describe(now: Date = Date()) -> String {
+    public func describe(now: Date = Date()) -> [Section] {
         var notes = ["from \(source), \(Self.ago(now.timeIntervalSince(at)))"]
         let others = items.filter { $0.type != "text/plain" }
         if !others.isEmpty { notes.append("also " + others.map { "\($0.type) (\(Self.size(of: $0)))" }.joined(separator: ", ")) }
         if items.isEmpty { notes.append("the page cleared the clipboard") }
-        return "### Result\n" + Self.json(text ?? "") + "\n### Events\n" + notes.map { "- \($0)" }.joined(separator: "\n")
+        return [.result(Self.json(text ?? ""), format: .json), Section("Events", notes.map { "- \($0)" }.joined(separator: "\n"), context: true)]
     }
 
     static func size(of item: Item) -> String {

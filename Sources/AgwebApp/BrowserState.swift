@@ -6,12 +6,13 @@ import AgwebCore
 extension Browser {
     // MARK: Network
 
-    func requestList(_ tab: Tab, filter: String?, includeStatic: Bool, clear: Bool) async throws -> String {
+    func requestList(_ tab: Tab, filter: String?, includeStatic: Bool, clear: Bool) async throws -> [Section] {
         let regex = try filter.map { try NSRegularExpression(pattern: $0) }
         func keep(_ url: String) -> Bool { regex.map { $0.firstMatch(in: url, range: NSRange(url.startIndex..., in: url)) != nil } ?? true }
         let blocked = Set(tab.blocked)
         let unlisted = { (listed: Set<String>) in NSOrderedSet(array: tab.blocked).array.compactMap { $0 as? String }.filter { !listed.contains($0) && keep($0) } }
         var listed: Set<String> = []
+        var sections: [Section] = []
         var lines = tab.requests.enumerated().compactMap { index, entry -> String? in
             let url = entry["url"] as? String ?? ""
             guard keep(url) else { return nil }
@@ -30,19 +31,20 @@ extension Browser {
                 let status = (entry.last as? Int).flatMap { $0 > 0 ? "\($0)" : nil } ?? "loaded"
                 return "- [\(entry[1])] \(url) => \(status)"
             }
-            if !statics.isEmpty { lines += ["### Static"] + statics }
+            if !statics.isEmpty { sections.append(Section("Static", statics.joined(separator: "\n"), format: .lines)) }
             // Blocked loads never reach the performance timeline.
             let stopped = unlisted(listed)
-            if !stopped.isEmpty { lines += ["### Blocked by adblock"] + stopped.map { "- \($0)" } }
+            if !stopped.isEmpty { sections.append(Section("Blocked by adblock", stopped.map { "- \($0)" }.joined(separator: "\n"), format: .lines)) }
         } else {
             let stopped = unlisted(listed).count
             if stopped > 0 { lines.append("(\(stopped) more blocked by adblock: images, scripts, frames; --static lists them; config set adblock off lets them through in this workspace)") }
         }
         if clear { tab.requests.removeAll(); tab.blocked.removeAll() }
-        return lines.isEmpty ? "no requests" + (filter.map { " matching \($0)" } ?? "") : lines.joined(separator: "\n")
+        if !lines.isEmpty { sections.insert(.bare(lines.joined(separator: "\n")), at: 0) }
+        return sections.isEmpty ? [.bare("no requests" + (filter.map { " matching \($0)" } ?? ""))] : sections
     }
 
-    func requestDetail(_ tab: Tab, _ number: String, part: String) throws -> String {
+    func requestDetail(_ tab: Tab, _ number: String, part: String) throws -> [Section] {
         guard let n = Int(number), tab.requests.indices.contains(n - 1) else { throw Failure("no request \(number); see agweb requests") }
         let entry = tab.requests[n - 1]
         func headers(_ key: String) -> String {
@@ -54,15 +56,16 @@ extension Browser {
             entry[key] as? String ?? (page && key == "responseBody" ? "(not kept for a page: markdown reads the page; download <target> saves a file a click returns)" : "(none)")
         }
         switch part {
-        case "request-headers": return headers("requestHeaders")
-        case "request-body": return body("requestBody")
-        case "response-headers": return headers("responseHeaders")
-        case "response-body": return body("responseBody")
+        case "request-headers": return [.bare(headers("requestHeaders"))]
+        case "request-body": return [.bare(body("requestBody"), format: .body)]
+        case "response-headers": return [.bare(headers("responseHeaders"))]
+        case "response-body": return [.bare(body("responseBody"), format: .body)]
         default:
             let status = entry["failure"].map { "failed: \($0)" } ?? "\(entry["status"] ?? "pending") \(entry["statusText"] ?? "")"
-            return ["### Request \(n)", "\(entry["method"] ?? "GET") \(entry["url"] ?? "")", "- Status: \(status)",
-                    "#### Request headers", headers("requestHeaders"), "#### Request body", body("requestBody"),
-                    "#### Response headers", headers("responseHeaders"), "#### Response body", body("responseBody")].joined(separator: "\n")
+            return [Section("Request \(n)", ["\(entry["method"] ?? "GET") \(entry["url"] ?? "")", "- Status: \(status)",
+                                              "#### Request headers", headers("requestHeaders"), "#### Request body", body("requestBody"),
+                                              "#### Response headers", headers("responseHeaders"), "#### Response body", body("responseBody")].joined(separator: "\n"),
+                            key: "request")]
         }
     }
 
@@ -87,10 +90,12 @@ extension Browser {
         return (parsed.markdown ?? "", parsed.whole ?? false, parsed.kept ?? 0, parsed.shown ?? 0, parsed.hidden ?? false, parsed.dropped ?? 0, parsed.huge ?? 0)
     }
 
-    func routeList(_ workspace: Workspace) -> String {
-        workspace.routes.isEmpty ? "no routes" : "### Routes\n" + workspace.routes.map { route in
+    /// The routes, after `said` (what route or unroute did) when given.
+    func routeList(_ workspace: Workspace, after said: String? = nil) -> [Section] {
+        guard !workspace.routes.isEmpty else { return [.bare((said.map { $0 + "\n" } ?? "") + "no routes")] }
+        return (said.map { [.bare($0)] } ?? []) + [Section("Routes", workspace.routes.map { route in
             "- \(route.pattern) => \(route.status ?? 200)" + (route.contentType.map { " \($0)" } ?? "") + (route.body.map { ", \($0.count) characters" } ?? "")
-        }.joined(separator: "\n")
+        }.joined(separator: "\n"))]
     }
 
     // MARK: Cookies and storage state

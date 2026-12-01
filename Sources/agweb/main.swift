@@ -150,8 +150,8 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
                                 to go (default 1000); 0: don't wait; wait: 30000
 --filename=PATH                 snapshot, find, markdown, eval, request and response-body: write the answer to a file instead
 --download-dir=DIR              where downloads nobody named go (default $AGWEB_DOWNLOAD_DIR, else .agweb/)
---raw                           print only the answer (eval's value, a snapshot), strings unquoted; events and notes go to stderr
---json                          print the reply as one JSON object
+--raw                           print only the answer (eval's value, a snapshot, tab-list's tabs), eval's strings unquoted; events and notes go to stderr
+--json                          print the reply as one JSON object: ok, then each section by name (error on a failure)
 -w NAME, --workspace=NAME       default $AGWEB_WORKSPACE, else "default"
 -p NAME, --profile=NAME         default $AGWEB_PROFILE, else a fresh profile
 AGWEB_INSTANT=1                 every command as if --instant
@@ -262,12 +262,27 @@ func absolute(_ path: String) -> String {
     URL(fileURLWithPath: (path as NSString).expandingTildeInPath, relativeTo: cwd).standardizedFileURL.path
 }
 
-/// Prints a reply in the chosen shape and exits with its status.
-func finish(_ output: String, ok: Bool) -> Never {
-    let text = json ? Output.json(output, ok: ok) : raw && ok ? Output.raw(output) : output
-    if raw && ok { for note in Output.rawNotes(output) { FileHandle.standardError.write(Data("agweb: \(note)\n".utf8)) } }
-    if ok { print(text) } else if json { print(text) } else { fail(text) }
+/// Prints a reply in the chosen shape and exits with its status: markdown, the answer alone (--raw, its notes on stderr)
+/// or one JSON object (--json).
+func finish(_ sections: [Section], ok: Bool = true, error: String? = nil) -> Never {
+    if json {
+        print(Output.json(sections, ok: ok, error: error))
+    } else if !ok {
+        fail(["Error: " + (error ?? "failed"), Output.markdown(sections)].filter { !$0.isEmpty }.joined(separator: "\n"))
+    } else if raw {
+        for note in Output.rawNotes(sections) { FileHandle.standardError.write(Data("agweb: \(note)\n".utf8)) }
+        print(Output.raw(sections))
+    } else {
+        print(Output.markdown(sections))
+    }
     exit(ok ? 0 : 1)
+}
+
+/// The CLI's own answer, made without the app.
+func finish(_ text: String, ok: Bool) -> Never {
+    if ok { finish([.bare(text)]) }
+    if json { finish([], ok: false, error: text) }
+    fail(text)
 }
 
 // Downloads nobody named land next to the agent's work, like screenshots, not in ~/Downloads.
@@ -474,7 +489,8 @@ func waitForSocket(_ seconds: Double) -> Bool {
 
 if !isServing(socket) {
     if ["list", "quit", "close", "close-all"].contains(command) {
-        finish(command == "list" && json ? "{\"workspaces\":[]}" : "agweb is not running", ok: true)
+        if command == "list" && json { finish([Section(nil, "{\"workspaces\":[]}", key: "", format: .json)]) }
+        finish("agweb is not running", ok: true)
     }
     // A held lock means an instance is starting up on this socket; a free one means nobody is.
     if let fd = Agweb.lockOwnership(of: socket) {
@@ -504,17 +520,35 @@ let timeout = max(["download", "goto", "open", "tab-new"].contains(command) ? 20
 guard let response = sendRequest(Request(workspace: workspace, command: command, args: args, options: options, timeout: timeout), path: socket, timeout: timeout) else {
     fail("no response from agweb on \(socket)")
 }
+// agweb 0.9 sent one markdown text; an app started before the bundle was replaced still does. The command has run, so
+// its reply as it came, never "run it again" (that could repeat a click or a form); only what the CLI shapes can't be had.
+guard let sections = response.sections else {
+    let output = response.output ?? ""
+    guard response.ok else { fail(output) }
+    let stale = "the agweb app running is older than this CLI (agweb was updated since it started)"
+    if writeAnswerTo != nil || raw || json {
+        fail("the command ran, but \(stale), so its answer can't go to a file, --raw or --json until the app restarts")
+    }
+    FileHandle.standardError.write(Data("agweb: \(stale); --raw, --json and --filename work again once it restarts\n".utf8))
+    // The 50 KB cap on markdown is the CLI's; the old app sends the whole page.
+    print(command == "markdown" ? Output.capText([.bare(output)])[0].text : output)
+    exit(0)
+}
 guard response.ok, let path = writeAnswerTo else {
-    finish(response.ok && command == "markdown" ? Output.capText(response.output) : response.output, ok: response.ok)
+    finish(response.ok && command == "markdown" ? Output.capText(sections) : sections, ok: response.ok, error: response.error)
 }
 
 // Replace the answer with the file it went to; the page sections stay.
-let sections = Output.sections(response.output)
-guard let answer = sections.firstIndex(where: { !["Page", "Tabs", "Events"].contains($0.title) }) else { finish(response.output, ok: true) }
+guard let answer = sections.firstIndex(where: { !$0.context }) else { finish(sections) }
 do {
     try FileManager.default.createDirectory(at: URL(fileURLWithPath: path).deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Data((sections[answer].body + "\n").utf8).write(to: URL(fileURLWithPath: path))
+    try Data((Output.trimmed(sections[answer].text) + "\n").utf8).write(to: URL(fileURLWithPath: path))
 } catch {
     fail("cannot write \(path): \(error.localizedDescription)")
 }
-finish(sections.enumerated().map { i, section in "### \(section.title)\n" + (i == answer ? path : section.body) }.joined(separator: "\n"), ok: true)
+var shown = sections
+shown[answer].text = path
+shown[answer].format = .text
+// A bare answer (a response body) printed as a Result section before, and its file still is one.
+if shown[answer].title == nil { shown[answer].title = "Result" }
+finish(shown)

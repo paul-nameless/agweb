@@ -9,7 +9,7 @@ enum CommandLogFile {
     private static let file = folder.appendingPathComponent("commands.jsonl")
 
     static func append(_ request: Request, _ response: Response, started: Date) {
-        let line = CommandLog.line(request, ok: response.ok, output: response.output, at: started, seconds: Date().timeIntervalSince(started)) + "\n"
+        let line = CommandLog.line(request, ok: response.ok, output: response.error.map { "Error: " + $0 } ?? "", at: started, seconds: Date().timeIntervalSince(started)) + "\n"
         // The end offset is the size: no stat per command, which showed in the main thread's profile under load.
         guard var handle = open(), let size = try? handle.seekToEnd() else { return }
         if size > 10_000_000 {

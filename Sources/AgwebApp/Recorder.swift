@@ -90,7 +90,7 @@ final class Recorder {
     }
 
     /// Finishes the file and describes it.
-    func stop() async throws -> String {
+    func stop() async throws -> Section {
         // Stopped (or quit) right after starting: take the first frame now rather than throw the file away. A tab
         // just woken from hidden can give an empty snapshot for a moment, so try for up to a second.
         for _ in 0..<10 where frames == 0 {
@@ -125,7 +125,7 @@ final class Recorder {
         writer.endSession(atSourceTime: Self.at(slot + 1))
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? Failure("could not finish \(url.path)") }
-        return "### Video\n\(url.path)\n- \(frames) frames, \(String(format: "%.1f", length)) s, \(Int(size.width))x\(Int(size.height))"
+        return Section("Video", "\(url.path)\n- \(frames) frames, \(String(format: "%.1f", length)) s, \(Int(size.width))x\(Int(size.height))")
     }
 
     /// Also called by a click while the button is down, so the pressed state makes it into the video.
