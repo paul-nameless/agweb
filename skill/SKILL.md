@@ -132,7 +132,7 @@ agweb -w t tab-list # tab-select 0 to go back; tab-close 1 when done with it
 
 ```sh
 agweb -w t upload e7 ./report.pdf # the <input type=file> or the button that opens the chooser; several files allowed
-agweb -w t download e8 --filename=out.csv # clicks and waits for the file (up to 2 min); replaces out.csv
+agweb -w t download e8 --filename=out.csv # clicks and waits for the file (up to 2 min), a PDF it would show in the tab included; replaces out.csv
 ```
 
 Downloads a plain click starts go to `.agweb/` in your folder, or `--download-dir=DIR`.

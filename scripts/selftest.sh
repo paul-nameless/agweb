@@ -553,6 +553,7 @@ check 'content-type: text/html' -w net response-headers "${n:-0}"
 check "### Request ${n:-0}" -w net request "${n:-0}"
 check 'x-req: yes' -w net request-headers "${n:-0}"
 check 'Unsupported method' -w net response-body "${n:-0}"
+check 'not kept for a page' -w net response-body 1
 fails "no request 999" -w net request 999
 check "get 418" -w net route '**/index.html?api' --status 418 --body '{"mocked":true}' --content-type application/json --header 'x-test: 1'
 check '\*\*/index.html?api => 418 application/json' -w net route-list
@@ -593,6 +594,18 @@ check "$dir/dl/saved.html" -w net download '#dl' --filename="$dir/dl/saved.html"
 check "Page" -w net click '#dl' --download-dir="$dir/dd"
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$dir/dd/saved.html" ] && break; sleep 0.3; done
 [ -s "$dir/dd/saved.html" ] || fail "a download the click started did not go to --download-dir"
+# A file WebKit would show (a PDF a link or a form's submit answers with) is saved when download asked for it.
+printf '%%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%%%EOF\n' > "$dir/doc.pdf"
+check "Page" -w net eval "() => { const a = document.createElement('a'); a.id = 'pdfl'; a.href = '/doc.pdf'; a.textContent = 'PDF'; document.body.prepend(a) }"
+check "URL: $u\$" -w net download '#pdfl' --filename="$dir/dl/doc.pdf"
+head -c 5 "$dir/dl/doc.pdf" 2>/dev/null | grep -q '%PDF' || fail "download of a PDF link did not save it"
+check "Page" -w net eval "() => { const f = document.createElement('form'); f.id = 'pdff'; f.method = 'post'; f.action = '/doc.pdf'; f.innerHTML = '<input name=x value=1><button>Print</button>'; document.body.prepend(f) }"
+check "URL: $u\$" -w net download '#pdff button' --filename="$dir/dl/posted.pdf"
+head -c 5 "$dir/dl/posted.pdf" 2>/dev/null | grep -q '%PDF' || fail "download of a form's PDF did not save it"
+check "Page" -w net eval "() => ['pdfl', 'pdff'].forEach(id => document.getElementById(id).remove())"
+check "Page" -w net eval "() => { const a = document.createElement('a'); a.id = 'pdfl'; a.href = '/doc.pdf'; a.textContent = 'PDF'; document.body.prepend(a) }"
+check "URL: .*/doc.pdf" -w net click '#pdfl'
+check "Title: agweb test" -w net goto "$u"
 # A URL that answers with a file: WebKit downloads it and stops the load; goto, open and tab-new wait for the
 # download and print where it went, and the page stays as it was.
 check "^$dir/downloads/report.html$" -w net goto "$u?attach=report.html"

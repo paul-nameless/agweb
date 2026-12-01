@@ -797,8 +797,13 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     var downloading: Bool { !downloads.isEmpty }
     /// Where the next download goes; nil is the workspace's download folder.
     @ObservationIgnored var downloadPath: URL?
+    /// While `download` waits on its click: a successful answer in this tab that isn't a page (a PDF, an image, JSON),
+    /// which WebKit would show, is saved instead, since the agent asked for the file; an invoice form's submit showed
+    /// its PDF and timed out. A new tab the click opens isn't covered.
+    @ObservationIgnored var wantsFile = false
     @ObservationIgnored var downloadsStarted = 0
-    /// Main-frame loads WebKit was told to download (an attachment, a type it can't show; it then stops the load); the
+    /// Main-frame loads WebKit was told to download (an attachment, a type it can't show, a file `download` asked for;
+    /// it then stops the load); the
     /// downloads they became, numbered as WebKit hands them over (sometimes just after it reports the load stopped),
     /// the number of each one under way, and how each ended: its saved path, or why it failed. Numbers, as a finished
     /// download's object identifier can come back for the next one.
@@ -1326,7 +1331,11 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
                  decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
         let http = navigationResponse.response as? HTTPURLResponse
         let attachment = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
-        let download = attachment || !navigationResponse.canShowMIMEType
+        let mime = navigationResponse.response.mimeType?.lowercased() ?? ""
+        // Not an error page, nor an answer with no type (a 204): those stay, and download fails as before.
+        let shownFile = wantsFile && navigationResponse.isForMainFrame && (http.map { (200..<300).contains($0.statusCode) } ?? true)
+            && !mime.isEmpty && !["text/html", "application/xhtml+xml"].contains(mime)
+        let download = attachment || !navigationResponse.canShowMIMEType || shownFile
         if navigationResponse.isForMainFrame, !download {
             requests.removeAll()
             blocked.removeAll()

@@ -48,7 +48,11 @@ extension Browser {
         func headers(_ key: String) -> String {
             (entry[key] as? [String: Any] ?? [:]).sorted { $0.key < $1.key }.map { "\($0.key): \($0.value)" }.joined(separator: "\n")
         }
-        func body(_ key: String) -> String { entry[key] as? String ?? "(none)" }
+        // A page's own body isn't kept: WebKit hands its navigation over without one.
+        let page = ["document", "frame"].contains(entry["kind"] as? String ?? "")
+        func body(_ key: String) -> String {
+            entry[key] as? String ?? (page && key == "responseBody" ? "(not kept for a page: markdown reads the page; download <target> saves a file a click returns)" : "(none)")
+        }
         switch part {
         case "request-headers": return headers("requestHeaders")
         case "request-body": return body("requestBody")

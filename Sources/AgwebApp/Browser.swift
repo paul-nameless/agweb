@@ -1305,11 +1305,26 @@ final class Browser {
     /// Clicks and waits for the download the click starts; returns the saved path.
     private func download(_ tab: Tab, target: String, to path: String?, js: Bool, instant: Bool, refuseCovered: Double?) async throws -> String {
         tab.downloadPath = path.map { URL(fileURLWithPath: $0) }
-        defer { tab.downloadPath = nil }
+        tab.wantsFile = true
+        defer { tab.downloadPath = nil; tab.wantsFile = false }
         let started = tab.downloadsStarted, ended = tab.downloadsEnded.count
+        let (decided, commits, address) = (tab.pageDownloads, tab.commits, tab.url)
         try await click(tab, target: target, button: .left, js: js, forUpload: false, instant: instant, refuseCovered: refuseCovered)
-        for _ in 0..<100 where tab.downloadsStarted == started { try await Task.sleep(for: .milliseconds(100)) }
-        guard tab.downloadsStarted > started else { throw Failure("no download started within 10 s of clicking \(target)") }
+        // 10 s; up to 60 while the answer to the click hasn't come (a server building a PDF: the tab loads and shows no
+        // new page yet), which keeps the command inside the CLI's 200 s with the 2 minutes a download may take. Once
+        // WebKit was told to download, the download starts a moment later, sometimes after it reports the load stopped.
+        var waited = 0, limit = 100, decidedAt: Int?
+        while tab.downloadsStarted == started {
+            if decidedAt == nil, tab.pageDownloads > decided { decidedAt = waited; limit = max(limit, waited + 50) }
+            if decidedAt == nil, tab.webView.isLoading, tab.commits == commits { limit = max(limit, min(waited + 1, 600)) }
+            guard waited < limit else { break }
+            try await Task.sleep(for: .milliseconds(100))
+            waited += 1
+        }
+        guard tab.downloadsStarted > started else { throw Failure("no download started within \(waited / 10) s of clicking \(target)") }
+        tab.wantsFile = false
+        // The page stays as it was: the file's address, which WebKit showed while asking, is not the tab's (as in goto).
+        if tab.pageDownloads > decided, tab.commits == commits { tab.url = address }
         for _ in 0..<1200 where tab.downloadsEnded.count == ended { try await Task.sleep(for: .milliseconds(100)) }
         guard let result = tab.downloadsEnded.dropFirst(ended).first else { throw Failure("the download did not finish within 2 minutes") }
         return try result.get()

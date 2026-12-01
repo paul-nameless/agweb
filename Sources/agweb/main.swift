@@ -49,7 +49,7 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
                                 (Meta+c, Meta+x and Meta+v use the workspace clipboard, never the person's)
   keydown | keyup <key>         hold or release a key
   upload <target> <file...>     click a file input and answer its chooser with the files
-  download <target>             click and wait for the download it starts (--filename: where to save it)
+  download <target>             click and wait for the file it starts, or a PDF it opens in the tab (--filename: where to save it)
   eval <js> [target]            expression or () => ... in the page, or (el) => ... on the target; prints JSON
                                 (js is the same command, for sandboxes that refuse the word eval); waits up to
                                 30 s for a Promise
@@ -495,7 +495,7 @@ if !isServing(socket) {
 }
 
 // Commands time out inside the app (pages 30 s, scripts 30 s, downloads 120 s, after the page's 30 s for a URL that
-// answers with a file); this only catches a wedged app.
+// answers with a file, or up to 60 s for a click's slow answer); this only catches a wedged app.
 // Typing at a person's pace averages about 0.25 s a key, so long text gets longer.
 // A wait gets its own timeout, or its fixed pause, plus room for the reply.
 // wait, and actions waiting for their target, may take up to --timeout before they answer.

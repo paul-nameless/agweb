@@ -2,7 +2,8 @@
 # and ?challenge=1 for a page shaped like Cloudflare's challenge (its header, its widget's hidden input), ?basic=USER:PASS
 # for a page behind a Basic login (each wrong try a line in auth.log), ?bearer=1 for a 401 asking for a token. A
 # POST to /order gets a "Posted" page and a line in posts.log, so a test can see a form sent twice; any other POST
-# gets 501, as from python's static server. ?attach=NAME sends the file as an attachment named NAME.
+# gets 501, as from python's static server, except one to a file, which answers with it (a form whose submit returns a
+# PDF). ?attach=NAME sends the file as an attachment named NAME.
 import base64, sys, time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
@@ -49,6 +50,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.path.endswith(".pdf"):
+            return super().do_GET()
         if not self.path.startswith("/order"):
             self.send_error(501, "Unsupported method (%r)" % self.command)
             return
