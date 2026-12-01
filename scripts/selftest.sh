@@ -255,7 +255,7 @@ check "$dir/el.png" -w out screenshot '#b' --path="$dir/el.png"
 check "continues [0-9]* px below the viewport" -w out screenshot --filename="$dir/top.png"
 check "Screenshot" -w out screenshot --full-page --filename="$dir/full.jpg"
 [ "$(sips -g pixelHeight "$dir/full.jpg" | awk '/pixelHeight/ {print $2}')" -gt 3000 ] || fail "screenshot --full-page is not the whole page"
-check '^\[Next page\](/index.html?next)$' -w out --raw markdown 'a'
+check '^\[Next page\](/index.html?next)$' -w out --raw markdown 'a >> nth=0'
 check "$dir/page.md" -w out markdown --filename="$dir/page.md"
 check "no article here" -w out markdown
 check "^agweb: Note: no article here" -w out --raw markdown
@@ -396,6 +396,10 @@ check "Page" -w loc click 'role=button[name="inner"]'
 check "Page" -w loc click 'text=Inner button'
 check '\["inner","inner"\]' -w loc eval 'log.filter(x => x === "inner")'
 fails 'matches .* elements: button "Press me" \[ref=e2\]; ' -w loc click 'role=button'
+fails 'button matches [0-9]* elements: button "Press me" \[ref=e2\] (nth=0); ' -w loc click 'button'
+check "Page" -w loc eval "() => { for (const [t, h] of [['Hidden', true], ['One', false], ['Two', false]]) { const b = document.createElement('button'); b.className = 'dup'; b.textContent = t; b.hidden = h; document.body.append(b) } }"
+fails 'button "Two" \[ref=e[0-9]*\] (nth=2)\. .*add >> nth=N as listed' -w loc click '.dup'
+check "Page" -w loc eval "() => document.querySelectorAll('.dup').forEach(b => b.remove())"
 check '^- form' -w loc snapshot '#f'
 lacks 'Press me' -w loc snapshot '#f'
 # CSS compares a URL attribute as written; the miss names the element whose resolved URL matched.
@@ -411,9 +415,9 @@ check "Page" -w loc check 'input[type=radio] >> nth=-1'
 check "already true" -w loc wait 'role=button[name*="press"]'
 fails "type takes only the text" -w loc type '#q' hello
 check "agweb type:" help type
-check "Page" -w loc eval "() => { const b = document.createElement('button'); b.id = 'later'; b.disabled = true; b.textContent = 'Later'; document.body.prepend(b); setTimeout(() => b.disabled = false, 400); const n = b.cloneNode(true); n.id = 'never'; document.body.prepend(n) }"
+check "Page" -w loc eval "() => { const b = document.createElement('button'); b.id = 'soon'; b.disabled = true; b.textContent = 'Later'; document.body.prepend(b); setTimeout(() => b.disabled = false, 400); const n = b.cloneNode(true); n.id = 'never'; document.body.prepend(n) }"
 fails "#never is disabled after 300 ms" -w loc click '#never' --timeout=300
-check "#later to be enabled" -w loc wait '#later' --enabled
+check "#soon to be enabled" -w loc wait '#soon' --enabled
 check "Page" -w loc eval "() => { const c = document.createElement('input'); c.type = 'checkbox'; c.id = 'locked'; c.checked = true; c.disabled = true; document.body.prepend(c) }"
 check "Page" -w loc check '#locked' --timeout=300
 fails "#locked is disabled" -w loc uncheck '#locked' --timeout=300
@@ -421,7 +425,7 @@ check "agweb go-forward:" help go-forward
 check "agweb 0." version
 check "agweb 0." --version
 lacks "dialog-accept" help markdown
-check "Page" -w loc eval "() => ['later', 'never', 'locked'].forEach(id => document.getElementById(id).remove())"
+check "Page" -w loc eval "() => ['soon', 'never', 'locked'].forEach(id => document.getElementById(id).remove())"
 check "Page" -w loc uncheck '#cb'
 check 'false' -w loc eval 'cb.checked'
 fails "not a checkbox" -w loc check '#b'
@@ -797,7 +801,7 @@ check '"F5:F5"' -w tabs3 eval 'window.lastKey'
 # KeyboardEvent.code names, as games read them.
 check "Page" -w tabs3 press KeyW
 check '"w:KeyW"' -w tabs3 eval 'window.lastKey'
-check "index.html?next" -w tabs3 click 'a'
+check "index.html?next" -w tabs3 click 'a >> nth=0'
 check "URL containing next" -w tabs3 wait --url=next
 check "URL: $u\$" -w tabs3 go-back
 check "index.html?next" -w tabs3 go-forward

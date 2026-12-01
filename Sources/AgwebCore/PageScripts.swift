@@ -5,8 +5,8 @@ public enum PageScripts {
     /// Why an empty target fails; the page's `find` and the commands that read no target as the whole page share it.
     public static let emptyTarget = "the target is empty (an unset shell variable?); use a ref from snapshot (e12), role=…, text=… or CSS"
     /// Targets: a snapshot ref (`e12`), `role=button[name="Save"]` (name: case-insensitive substring), `text=Save`
-    /// (substring) or `text="Save"` (exact), else a CSS selector. Role and text targets must match exactly one
-    /// visible element, so a click never lands on the wrong one of several.
+    /// (substring) or `text="Save"` (exact), else a CSS selector. Several visible matches fail, so a click never lands
+    /// on the wrong one; CSS with none visible takes the first hidden match (a styled control's native input).
     /// An element keeps its ref while it lives. Every document numbers on from `refSeed` (the workspace's highest
     /// ref so far, a page back from the cache included), so a ref from another page fails instead of naming a
     /// different element. `doc` tells one document from the next at the same URL.
@@ -185,10 +185,18 @@ public enum PageScripts {
         return el;
       }
       if (!/^(role|text)=/.test(target)) {
-        // The first one a person can see: a page often keeps a hidden copy first (a collapsed quick-login form).
-        const els = css(target);
+        // Only shown matches count, as a page often keeps a hidden copy first (a collapsed quick-login form); with none
+        // shown, the first hidden one, for eval and snapshot. Several shown fail, as role and text do: picking the first
+        // clicked a "view" link's neighbour, "undo checkout", and Playwright's locators are strict too.
+        const els = css(target), shown = els.filter(visible);
         if (!els.length) throw new Error(`no element matches ${target}` + urlHint(target));
-        return els.find(visible) ?? els[0];
+        // nth counts the hidden ones too, so with any hidden each listed match says its own.
+        if (shown.length > 1) {
+          const named = els.length === shown.length ? list(shown)
+            : shown.slice(0, 5).map(el => `${label(el)} (nth=${els.indexOf(el)})`).join('; ') + (shown.length > 5 ? `; and ${shown.length - 5} more` : '');
+          throw new Error(`${target} matches ${shown.length} elements: ${named}. Be more specific, use a ref from snapshot, or add >> nth=${els.length === shown.length ? 0 : 'N as listed'}`);
+        }
+        return shown[0] ?? els[0];
       }
       const matches = matchesOf(target);
       if (matches.length === 0) {
