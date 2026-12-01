@@ -737,6 +737,13 @@ lacks "### Tabs" -w tabs eval 1
 check "1: (current)" -w tabs tab-list
 check "0: (current)" -w tabs tab-select 0
 check "1: (current)" -w tabs tab-select 1
+# A watched tab that closes ends the wait at once, not at its timeout: --url reads no page script that would fail.
+check "Page" -w tabs eval "() => { setTimeout(() => window.close(), 1200) }"
+start=$(now)
+fails "the tab was closed" -w tabs wait --url=never --timeout=10000
+/usr/bin/python3 -c "import sys; sys.exit(0 if $(now) - $start < 4 else 1)" || fail "wait --url on a closing tab waited for its timeout"
+check "popup opened as tab 1" -w tabs click '#pop'
+check "1: (current)" -w tabs tab-select 1
 fails "no tab 9" -w tabs tab-close 9
 check "0: (current)" -w tabs tab-close 1
 check "index.html?tabnew" -w tabs tab-new "$u?tabnew"

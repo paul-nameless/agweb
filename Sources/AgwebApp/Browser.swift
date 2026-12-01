@@ -1578,7 +1578,13 @@ final class Browser {
         } else {
             return nil
         }
-        return (what, check, { match.tab })
+        // --url reads the web view, which never fails, so a closed tab would wait out the timeout; Playwright's waits
+        // fail at once too. After the check: a match in a tab the page opened still counts.
+        return (what, {
+            if try await check() { return true }
+            if tab.closed { throw Failure("the tab was closed") }
+            return false
+        }, { match.tab })
     }
 
     /// Where a wait's match showed, when not in the tab it watched.
