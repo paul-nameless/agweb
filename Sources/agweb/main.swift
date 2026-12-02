@@ -126,8 +126,8 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
                                 its memory and reloads when used), and its current tab keeps running unseen while the
                                 window is open (by default 30 s after a command timers slow to 1/s, then it freezes; a
                                 minimized, hidden or closed window pauses every page)
-  config set background-audio on  its tabs are heard even while hidden or behind the dashboard (by default muted
-                                unless shown); a playing tab one can hear is never unloaded
+  config set background-audio on  its tabs are heard, shown in the window or not (by default your tabs are muted,
+                                the shown one too); a playing tab one can hear is never unloaded
   config set autoplay on        pages start video and sound by themselves (by default they wait for a click; agweb
                                 click counts); from each page's next load. A workspace with media set always may
   config set back-forward-cache on  Back and Forward restore pages kept in memory (often 100 MB or more each); by

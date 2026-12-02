@@ -33,8 +33,6 @@ final class Browser {
     private var keyboardWaiters: [CheckedContinuation<Void, Never>] = []
     /// What had the person's focus in the displayed tab when the window was covered (Visibility.swift).
     weak var coveredResponder: NSView?
-    /// The tab the person last saw in the window (Visibility.swift).
-    weak var shownTab: Tab?
     let usageSampler = UsageSampler()
     /// `screenshot --window` is taking the window: its displayed tab shows even while the window is covered.
     var windowShot = false
@@ -79,8 +77,7 @@ final class Browser {
         model.onCloseTab = { [weak self] tab in self?.closeTab(tab) }
         model.onSound = { [weak self] tab, heard in
             guard let self else { return }
-            // Unmuting what the person muted on a shown tab goes back to the workspace's rule; a hidden one is heard.
-            tab.personSound = heard ? (self.needsVisible(tab) ? nil : true) : false
+            tab.personSound = heard
             self.updateVisibility()
         }
         model.onCloseWorkspace = { [weak self] workspace in self?.closeWorkspace(workspace) }

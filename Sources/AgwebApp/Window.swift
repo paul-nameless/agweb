@@ -576,14 +576,18 @@ private struct WorkspaceHeader: View {
     var body: some View {
         // Two points over the sidebar's own header size (11), following the Settings text size.
         HStack(spacing: 6) {
-            Text(workspace.name).font(.system(size: 13 * textSize.scale, weight: .semibold))
-                .foregroundStyle(Self.color)
+            // The dashboard's and Settings' workspace symbol, so a workspace doesn't read as one more tab; a Label sizes
+            // it to the text, as Apple asks of symbols beside text.
+            Label(workspace.name, systemImage: "square.stack").labelStyle(.titleAndIcon)
+                .font(.system(size: 13 * textSize.scale, weight: .semibold)).foregroundStyle(Self.color)
+            Spacer(minLength: 8)
             if let profile = workspace.profile {
                 Label(profile, systemImage: "person.crop.circle").labelStyle(.titleAndIcon).foregroundStyle(.tertiary)
                     .font(.system(size: 12 * textSize.scale))
                     .help("Profile \(profile): logins shared by every workspace using it")
+                    // In line with the tabs' mute icons, off the sidebar's edge.
+                    .padding(.trailing, 14 * textSize.scale)
             }
-            Spacer()
         }
         .contextMenu {
             Button("New Tab") { model.onNewTab?(workspace) }
@@ -664,7 +668,7 @@ private struct CloseButton: View {
     }
 }
 
-/// Shown while the tab is muted: by the person from its menu, or as an agent's hidden tab is by default.
+/// Shown while the tab is muted: by the person from its menu, or as an agent's tab is by default.
 struct MutedIcon: View {
     let tab: Tab
 
@@ -672,7 +676,7 @@ struct MutedIcon: View {
         if tab.isMuted {
             Image(systemName: "speaker.slash.fill").foregroundStyle(.secondary)
                 .help(tab.personSound == false ? "Muted (the tab's menu unmutes it)"
-                                               : "Muted while hidden, as an agent's tabs are (the tab's menu unmutes it)")
+                                               : "Muted, as an agent's tabs are (the tab's menu unmutes it)")
         }
     }
 }

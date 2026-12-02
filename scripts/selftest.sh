@@ -1113,7 +1113,7 @@ echo "== a tab unused past the limit is unloaded to free memory and reloads when
     check "Page" -w idle eval "() => { sessionStorage.setItem('tok', 'S1'); window.kept = 1 }"
     check "Unload two" -w kept open "$b/un2.html"
     check "workspace kept: unload  *off  *workspace" -w kept config set unload off
-    check "workspace kept: background-audio  *on  *workspace  *hidden tabs are heard" -w kept config set background-audio on
+    check "workspace kept: background-audio  *on  *workspace  *the workspace.s tabs are heard" -w kept config set background-audio on
     check "Page" -w kept eval "() => { window.hid = 0; document.addEventListener('visibilitychange', () => { if (document.hidden) hid++ }) }"
     check "Order" -w order open "$b/order.html"
     check "Posted" -w order click '#go'

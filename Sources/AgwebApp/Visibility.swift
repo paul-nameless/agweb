@@ -8,7 +8,7 @@ import WebKit
 // it, or for a while after the agent's last command on it (toggling around every command would refetch on each
 // visibilitychange). The displayed tab counts only while some of the window can be seen (a second display counts):
 // covered by another app's window, minimized or on another Space, nobody sees it, so it is hidden and WebKit
-// throttles and later suspends it like any other, but stays unmuted: the person's music goes on behind another app.
+// throttles and later suspends it like any other.
 // A workspace with `unload` off keeps its current tab shown, muted, for pages that work on their own (a game bot, a call).
 extension Browser {
     static let awakeAfterCommand = Double(ProcessInfo.processInfo.environment["AGWEB_AWAKE_SECONDS"] ?? "") ?? 30
@@ -26,13 +26,8 @@ extension Browser {
     func keptRunning(_ tab: Tab) -> Bool { !tab.workspace.unloads && tab.workspace.currentID == tab.id }
 
     /// A tab using the fake camera or mic stays awake too, as a capturing page does in Safari: hidden, its frames would
-    /// slow to about one a second and its process would be suspended. Muted while nothing else needs it shown.
+    /// slow to about one a second and its process would be suspended.
     func updateVisibility() {
-        // The tab the person was looking at keeps playing as they look away (another tab, the dashboard), as in any
-        // browser: a tab playing sound they can hear is muted only by them, from its menu.
-        let shown = model.covered ? nil : model.displayedTab
-        if let left = shownTab, left !== shown, left.personSound == nil, left.audible { left.personSound = true }
-        shownTab = shown
         for tab in model.workspaces.lazy.flatMap(\.tabs) {
             let needed = needsVisible(tab), capturing = tab.liveCaptures > 0
             let kept = keptRunning(tab)
@@ -43,7 +38,7 @@ extension Browser {
                responder.isDescendant(of: tab.webView) {
                 mainWindow.window.makeFirstResponder(nil)
             }
-            updateMute(tab, quiet: !needed && !isDisplayed(tab))
+            updateMute(tab)
         }
     }
 
@@ -60,8 +55,6 @@ extension Browser {
         await tab.settle()
     }
 
-    /// Hidden agent tabs are muted too, unless their workspace has `background-audio` on: a page playing audio holds its process in
-    /// the foreground, so it would never be suspended. The person's own tabs keep playing, as in any browser.
     private func setHidden(_ tab: Tab, _ hidden: Bool) {
         guard mainWindow.isHidden(tab.webView) != hidden else { return }
         let window = mainWindow.window
@@ -82,15 +75,18 @@ extension Browser {
                 releaseSecureInput()
             }
         }
-        updateMute(tab, quiet: hidden && !isDisplayed(tab))
+        updateMute(tab)
     }
 
-    /// As the person set it from the tab's menu; else an agent's tab is muted while `quiet` (hidden, or awake only to
-    /// capture) unless its workspace has `background-audio` on. The person's own workspaces have no agent's current tab.
-    private func updateMute(_ tab: Tab, quiet: Bool) {
+    /// As the person set it from the tab's menu; else an agent's tab is muted, shown in the window or not, unless its
+    /// workspace has `background-audio` on: a page an agent opened shouldn't speak up on its own (a video starting
+    /// after the agent's click played aloud while the person watched the dashboard). A muted tab plays without
+    /// holding its process in the foreground, so it can still be suspended. The person's own workspaces have no agent's
+    /// current tab and are heard; a tab they open in an agent's workspace follows it (its menu unmutes it).
+    private func updateMute(_ tab: Tab) {
         let workspace = tab.workspace
         let persons = workspace.currentID == nil || workspace.name == Self.userWorkspace
-        tab.setMuted(tab.personSound.map { !$0 } ?? (quiet && !persons && !workspace.backgroundAudio))
+        tab.setMuted(tab.personSound.map { !$0 } ?? (!persons && !workspace.backgroundAudio))
     }
 
     /// Shown in the window, whether or not anyone can see the window.
