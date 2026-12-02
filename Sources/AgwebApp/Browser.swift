@@ -299,19 +299,38 @@ final class Browser {
         return tab
     }
 
-    /// A link opened from another app: a new tab in the person's own workspace, never an agent's. The person
-    /// clicked it, so the window comes forward.
+    /// A link opened from another app: a web page in a new tab in the person's own workspace, never an agent's; an
+    /// `agweb://tab/<id>` link (tab-list) switches to that tab as it is, and `agweb://settings[/section]` opens
+    /// Settings. The person clicked it, so the window comes forward.
     func openFromOutside(_ url: URL) {
-        guard ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
-              let workspace = try? existingOrNewWorkspace(named: Self.userWorkspace, profile: nil) else { return }
-        let tab = makeTab(in: workspace, configuration: nil, opener: nil)
-        model.uncover()
-        model.display(tab.id)
-        Task { _ = try? await tab.load(url) }
+        let place = (url.scheme?.lowercased(), url.host()?.lowercased())
+        guard place == ("agweb", "tab") || place == ("agweb", "settings") || ["http", "https"].contains(place.0) else { return }
+        // Forward first: a sheet on a closed or minimized window shows nowhere, and the page takes the keyboard only
+        // while agweb is active.
         let window = mainWindow.window
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        switch place {
+        case ("agweb", "tab"):
+            let id = url.lastPathComponent.lowercased()
+            if let tab = model.workspaces.lazy.flatMap(\.tabs).first(where: { $0.linkID == id }) {
+                model.personShows(tab.id)
+            } else {
+                // A link to a closed tab opens nothing in its place, so the person knows that page is gone.
+                let alert = NSAlert()
+                alert.messageText = "That tab is no longer open"
+                alert.beginSheetModal(for: window)
+            }
+        case ("agweb", "settings"):
+            model.openSettings(section: BrowserModel.settingsSection(url.absoluteString) ?? "general")
+        default:
+            guard let workspace = try? existingOrNewWorkspace(named: Self.userWorkspace, profile: nil) else { return }
+            let tab = makeTab(in: workspace, configuration: nil, opener: nil)
+            model.uncover()
+            model.display(tab.id)
+            Task { _ = try? await tab.load(url) }
+        }
     }
 
     private var windowHidden: Bool { !MainWindow.isRendering(mainWindow.window) }
@@ -472,7 +491,7 @@ final class Browser {
 
         switch request.command {
         case let command where ["open", "goto"].contains(command) && args.first.flatMap(BrowserModel.settingsSection) != nil:
-            // agweb:settings[/section]: the Settings tab, as ⌘, opens it, without activating the app.
+            // agweb://settings[/section]: the Settings tab, as ⌘, opens it, without activating the app.
             let section = args.first.flatMap(BrowserModel.settingsSection) ?? "general"
             guard BrowserModel.settingsSections.contains(section) else {
                 throw Failure("no Settings section \(section); there are \(BrowserModel.settingsSections.joined(separator: ", "))")
@@ -684,7 +703,7 @@ final class Browser {
             return [.bare("confirm() and prompt() will be \(workspace.acceptDialogs ? "accepted" : "dismissed")"
                 + (workspace.promptText.map { "; prompt() gets \($0.debugDescription)" } ?? ""))]
         case "tab-list":
-            return [tabList(workspace, context: false)]
+            return [tabList(workspace, context: false, links: true)]
         case "tab-new":
             let tab = addTab(to: workspace)
             if let url = args.first {
@@ -2317,11 +2336,14 @@ final class Browser {
     private func tabsSeen(_ workspace: Workspace) -> [Int] { workspace.tabs.map(\.id) + [workspace.currentID ?? -1] }
 
     /// The workspace's tabs: the answer to tab-list and its kin, otherwise part of the page around a reply.
-    private func tabList(_ workspace: Workspace, context: Bool = true) -> Section {
+    /// Links (tab-list's only, to keep the other replies short) let the person switch to a tab when they're ready,
+    /// where `show` would switch at once.
+    private func tabList(_ workspace: Workspace, context: Bool = true, links: Bool = false) -> Section {
         workspace.tabsShown = tabsSeen(workspace)
         return Section("Tabs", workspace.tabs.enumerated().map { index, tab in
             let current = tab.id == workspace.currentID ? " (current)" : ""
             return "- \(index):\(current) [\(tab.currentTitle)](\(tab.currentURL))" + (tab.state == "visible" ? "" : " (\(tab.state))")
+                + (links ? " agweb://tab/\(tab.linkID)" : "")
         }.joined(separator: "\n"), format: .fields, context: context)
     }
 }

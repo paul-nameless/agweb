@@ -183,6 +183,7 @@ agweb -w demo video-stop
 agweb list # who is here
 agweb dashboard --filename=grid.png # every tab at once, to check on parallel work; dashboard --hide
 agweb -w t show # put your tab in view for the person, without activating the window (brings back a window they minimized or hid)
+agweb -w t tab-list # each tab ends with its agweb://tab/<id> link: when the person needs to see a tab (a result to check), post its link in chat rather than show; their click switches to it when they're ready. `open` it yourself only when the person asks: that activates agweb
 agweb -w t scroll-into-view e40 # glide an element on screen for a screenshot or the person; actions scroll there by themselves
 agweb -w t emulate --device=iphone # check the phone layout: 390x844 and an iPhone user agent, reloads; no touch or hover/pointer media
 ```

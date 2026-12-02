@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The address at the top of the sidebar, under back, forward, reload and new tab; the first three act on the displayed tab. There
 /// is no toolbar: the sidebar holds the window's controls, and the page fills the rest. The Settings tab is a tab
-/// here too: its address shows (`agweb:settings/<section>`). A click (or ⌘L) edits it in the palette (Palette.swift).
+/// here too: its address shows (`agweb://settings/<section>`). A click (or ⌘L) edits it in the palette (Palette.swift).
 extension MainWindow {
     func installChrome() {
         urlField.placeholderString = "Enter address"
@@ -30,7 +30,7 @@ extension MainWindow {
 
     /// The displayed tab's URL, or the Settings tab's address.
     var shownAddress: String {
-        if model.settingsShown { return "agweb:settings/\(model.settingsSection)" }
+        if model.settingsShown { return "agweb://settings/\(model.settingsSection)" }
         // A new tab's blank page shows an empty field, and the palette opens on it empty.
         let url = model.displayedTab?.url ?? ""
         return url == "about:blank" ? "" : url

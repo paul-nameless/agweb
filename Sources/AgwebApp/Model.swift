@@ -26,8 +26,8 @@ final class BrowserModel {
     var covered: Bool { dashboardOpen || settingsShown }
     /// Back to the displayed tab.
     func uncover() { dashboardOpen = false }
-    /// The person's own switch (the sidebar, a tile, the palette, ⌘1…⌘9, next and previous tab): the page then takes the
-    /// keyboard.
+    /// The person's own switch (the sidebar, a tile, the palette, ⌘1…⌘9, next and previous tab, a tab's link): the page
+    /// then takes the keyboard.
     func personShows(_ id: Int) {
         uncover()
         display(id)
@@ -49,12 +49,12 @@ final class BrowserModel {
 
     static let settingsSections = ["general", "appearance", "passkeys"]
 
-    /// `agweb:settings` (general) or `agweb:settings/appearance`, typed or from `open`/`goto`; nil for any other
+    /// `agweb://settings` (general) or `agweb://settings/appearance`, typed or from `open`/`goto`; nil for any other
     /// address. The section may be one that doesn't exist; callers check `settingsSections`.
     static func settingsSection(_ address: String) -> String? {
         let text = address.trimmingCharacters(in: .whitespaces).lowercased()
-        guard text == "agweb:settings" || text.hasPrefix("agweb:settings/") else { return nil }
-        return String(text.dropFirst("agweb:settings".count)).split(separator: "/").first.map(String.init) ?? "general"
+        guard text == "agweb://settings" || text.hasPrefix("agweb://settings/") else { return nil }
+        return String(text.dropFirst("agweb://settings".count)).split(separator: "/").first.map(String.init) ?? "general"
     }
 
     /// ⌘, (nil: the section left last time) or an address's section.
@@ -699,6 +699,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored var thumbnailWhileLoading = false
     /// The picture's file in Browser.thumbnailsFolder, kept across launches.
     @ObservationIgnored var thumbnailName = UUID().uuidString
+    /// The id in the tab's `agweb://tab/<id>` link: the thumbnail's name, so a named profile's tab keeps its link
+    /// across launches, and a link never names a tab by its place, which shifts as tabs close.
+    var linkID: String { thumbnailName.prefix(8).lowercased() }
     @ObservationIgnored var thumbnailTask: Task<Void, Never>?
     /// Pictures after an agent's command, apart from those after a load: neither cancels the other.
     @ObservationIgnored var commandPictures: Task<Void, Never>?

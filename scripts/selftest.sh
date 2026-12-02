@@ -763,7 +763,7 @@ check "index.html?tabnew" -w tabs tab-new "$u?tabnew"
 check "0: (current)" -w tabs tab-close 1
 check "Page" -w tabs eval "() => { setTimeout(() => open('/index.html?ad'), 800) }"
 sleep 1.3
-check "0: (current)" -w tabs tab-list
+check "0: (current).* agweb://tab/[0-9a-f]\{8\}$" -w tabs tab-list
 # A tab the page opens during a wait (Loom's share page when an upload ends) is where the URL shows; a wait that
 # times out still says a tab opened. The timers fire well after the wait started: an idle page can't open windows.
 check "Page" -w tabs eval "() => { setTimeout(() => open('/index.html?shared'), 1500) }"
@@ -1392,9 +1392,9 @@ check '"dashboard":false' list --json
 check "### Screenshot" screenshot --window --filename="$dir/window.png"
 [ "$(sips -g pixelWidth "$dir/window.png" 2>/dev/null | awk '/pixelWidth/ {print $2}')" -gt 400 ] || fail "screenshot --window wrote no picture"
 # The Settings tab by its address, as ⌘, opens it; then an agent's tab in front again, so agents' tabs show as before.
-check "Settings shown (appearance)" open agweb:settings/appearance
-check "Settings shown (general)" goto agweb:settings
-fails "no Settings section bogus" goto agweb:settings/bogus
+check "Settings shown (appearance)" open agweb://settings/appearance
+check "Settings shown (general)" goto agweb://settings
+fails "no Settings section bogus" goto agweb://settings/bogus
 check "Page" -w beta show
 
 echo "== config: a workspace's, a profile's and the global values, the narrowest winning; the back/forward cache restores a page with its state, autoplay lets pages start sound, images off blocks a page's images; with the cache off, back onto a form's result doesn't send it again"

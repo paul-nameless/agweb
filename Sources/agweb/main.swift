@@ -93,6 +93,7 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
   state-load <file>             put them back; localStorage lands when its origin next loads
   dialog-accept [text] | dialog-dismiss   how confirm() and prompt() are answered (default dismiss)
   tab-list | tab-new [url] | tab-select <i> | tab-close [i]
+                                tab-list ends each tab with its agweb://tab/<id> link: the person's click shows that tab
   show                          display this workspace's tab in the window (no activation; brings back a
                                 minimized or hidden window)
   ask <message> [target]        hand the tab to the person: a bar with Done over it, without taking focus; returns on

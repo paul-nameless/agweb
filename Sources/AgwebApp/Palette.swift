@@ -278,7 +278,7 @@ extension MainWindow {
         let tabs = model.workspaces.flatMap(\.tabs)
         let items = ids.map { id -> Palette.Item in
             guard let tab = tabs.first(where: { $0.id == id }) else {
-                return Palette.Item(id: id, title: "Settings", detail: "agweb:settings")
+                return Palette.Item(id: id, title: "Settings", detail: "agweb://settings")
             }
             let host = URL(string: tab.url)?.host() ?? (tab.url == "about:blank" ? "" : tab.url)
             return Palette.Item(id: id, title: tab.title.isEmpty ? (host.isEmpty ? "New tab" : host) : tab.title,

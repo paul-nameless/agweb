@@ -48,7 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var launched = false
     private var pendingURLs: [URL] = []
 
-    /// A link clicked in another app, with Agweb as the default browser. One that launched the app arrives before
+    /// A link clicked in another app: a web page's, with Agweb as the default browser, or an `agweb://` one. One that launched the app arrives before
     /// the workspaces are restored, so it waits for them.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard launched else { pendingURLs += urls; return }

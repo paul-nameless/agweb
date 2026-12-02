@@ -71,7 +71,7 @@ struct SettingsPage: View {
     }
 
     let model: BrowserModel
-    /// The model's, so `agweb:settings/<section>` can pick it.
+    /// The model's, so `agweb://settings/<section>` can pick it.
     private var section: Section { Section.allCases.first { $0.rawValue.lowercased() == model.settingsSection } ?? .general }
     @State private var query = ""
     @State private var cli = ""

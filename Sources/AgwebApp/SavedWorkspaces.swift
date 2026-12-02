@@ -30,7 +30,7 @@ struct SavedWorkspaces: Codable {
         var session: [String: [String: String]]?
         var lastUsed: Date?
         var usedClock: Double?
-        /// Tab.thumbnailName; a named profile's tabs only.
+        /// Tab.thumbnailName, which also keeps the tab's link; only a named profile's tabs have a picture by that name.
         var thumbnail: String?
     }
 
@@ -67,7 +67,7 @@ extension Browser {
                       tabs: workspace.tabs.map { .init(url: $0.currentURL, title: $0.currentTitle,
                                                        session: workspace.profile == nil || $0.session.isEmpty ? nil : $0.session,
                                                        lastUsed: $0.lastUsed, usedClock: $0.usedClock,
-                                                       thumbnail: workspace.profile == nil ? nil : $0.thumbnailName) },
+                                                       thumbnail: $0.thumbnailName) },
                       config: workspace.config.isEmpty ? nil : workspace.config.compactMapValues(\.bool),
                       lastUsed: workspace.lastUsed, usedClock: workspace.usedClock)
             },
@@ -105,9 +105,9 @@ extension Browser {
                 tab.title = savedTab.title
                 tab.lastUsed = savedTab.lastUsed ?? tab.lastUsed
                 tab.usedClock = savedTab.usedClock ?? RunningClock.now
-                if let name = savedTab.thumbnail, UUID(uuidString: name) != nil, workspace.profile != nil {
+                if let name = savedTab.thumbnail, UUID(uuidString: name) != nil {
                     tab.thumbnailName = name
-                    tab.thumbnail = NSImage(contentsOf: Self.thumbnailFile(name))
+                    if workspace.profile != nil { tab.thumbnail = NSImage(contentsOf: Self.thumbnailFile(name)) }
                 }
             }
             workspace.lastUsed = saved.lastUsed ?? workspace.lastUsed
