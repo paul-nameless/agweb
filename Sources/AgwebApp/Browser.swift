@@ -634,6 +634,8 @@ final class Browser {
             let tab = workspace.current ?? addTab(to: workspace)
             tab.agentInputAt = Date()
             await wake(tab)
+            // A failed one too: its error page is where the agent left the tab.
+            defer { tab.markSeen() }
             if let text = args.first {
                 let url = try Address.url(text)
                 try storeBasicAuth(options, for: url, in: workspace)
@@ -643,7 +645,6 @@ final class Browser {
             } else {
                 try await tab.loadIfPending()
             }
-            tab.markSeen()
             return describe(tab)
         default:
             break

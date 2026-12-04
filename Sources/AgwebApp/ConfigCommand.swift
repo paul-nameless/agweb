@@ -67,6 +67,9 @@ extension Browser {
                 guard let workspace else {
                     throw Failure("no workspace '\(request.workspace)'; start it with agweb -w \(request.workspace) open, or set it for a profile (-p NAME) or everyone (--global)")
                 }
+                if key.name == "ignore-https-errors", value?.bool == true, workspace.profile != nil {
+                    throw Failure("ignore-https-errors is for a fresh workspace (no -p): a named profile's connections are shared by all its workspaces")
+                }
                 workspace.config[key.name] = value
                 configChanged()
                 return "workspace \(workspace.name): " + Config.line(key, store.resolve(key, workspace: workspace))

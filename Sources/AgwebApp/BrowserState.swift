@@ -191,7 +191,8 @@ extension Browser {
         for origin in state["origins"] as? [[String: Any]] ?? [] {
             guard let name = origin["origin"] as? String else { continue }
             let items = (origin["localStorage"] as? [[String: String]] ?? []).compactMap { item in item["name"].map { [$0, item["value"] ?? ""] } }
-            if let tab = workspace.tabs.first(where: { $0.webView.url.map { "\($0.scheme ?? "")://\($0.host ?? "")\($0.port.map { ":\($0)" } ?? "")" } == name }) {
+            // Not an error page, which shows the address but isn't that site's page: it gets it when the site loads.
+            if let tab = workspace.tabs.first(where: { !$0.showsLoadError && $0.webView.url.map { "\($0.scheme ?? "")://\($0.host ?? "")\($0.port.map { ":\($0)" } ?? "")" } == name }) {
                 _ = try await tab.call(PageScripts.writeStorage, ["items": items])
                 now.append(name)
             } else {

@@ -27,9 +27,9 @@ import Testing
 @Test func configLineShowsValueLevelAndMeaningButNoPassword() throws {
     let proxy = try Config.key("proxy")
     let line = Config.line(proxy, (.proxy(ProxySpec(kind: .socks5, host: "h", port: 1080, username: "u", password: "secret")), .profile))
-    #expect(line.hasPrefix("proxy               socks5://u@h:1080, password saved  profile    the profile's pages"))
+    #expect(line.hasPrefix("proxy                socks5://u@h:1080, password saved  profile    the profile's pages"))
     #expect(!line.contains("secret"))
-    #expect(Config.line(try Config.key("unload"), (.bool(false), .workspace)).hasPrefix("unload              off      workspace  tabs keep"))
+    #expect(Config.line(try Config.key("unload"), (.bool(false), .workspace)).hasPrefix("unload               off      workspace  tabs keep"))
 }
 
 @Test func configFileReadsTypedValuesAndKeepsBadProxiesByName() throws {

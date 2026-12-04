@@ -61,6 +61,11 @@ public enum Config {
         Key(name: "background-audio", levels: [.workspace, .profile, .global], kind: .toggle, defaultValue: .bool(false),
             on: "the workspace's tabs are heard, shown in the window or not (music); a tab one can hear is never unloaded",
             off: "agents' tabs are muted, the one shown in the window too; the person unmutes one from its menu"),
+        // A fresh workspace only: a named profile's connections and cache are shared by its workspaces, so one agent's
+        // test of a local server would reach the others.
+        Key(name: "ignore-https-errors", levels: [.workspace], kind: .toggle, defaultValue: .bool(false),
+            on: "pages with an invalid certificate (self-signed, expired, another site's) load, for testing your own servers; once accepted, a site's stays accepted until the workspace closes; agweb's passkeys don't answer there either, until then",
+            off: "a page with an invalid certificate doesn't load, and its tab says why"),
         Key(name: "images", levels: [.workspace, .profile, .global], kind: .toggle, defaultValue: .bool(true),
             on: "pages load their images",
             off: "pages' images (img, CSS backgrounds, icons) aren't fetched; markdown still gives their URLs, an image opened directly loads, and back on they show after a reload"),

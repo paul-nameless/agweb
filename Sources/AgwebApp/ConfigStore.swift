@@ -121,6 +121,8 @@ extension Workspace {
     var unloads: Bool { isOn("unload") }
     var backgroundAudio: Bool { isOn("background-audio") }
     var keepsBackForward: Bool { isOn("back-forward-cache") }
+    /// Never on a named profile, whose connections every workspace on it shares; `config set` refuses that too.
+    var ignoresHTTPSErrors: Bool { profile == nil && isOn("ignore-https-errors") }
     /// Pages may start media without a click: the setting, or a fake camera or mic, whose shim starts its AudioContext
     /// and pages show its stream after an await, past any click (with autoplay off the mic was silent, the preview black).
     var autoplays: Bool { isOn("autoplay") || !media.isEmpty }

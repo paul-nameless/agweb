@@ -847,11 +847,14 @@ check "Page" -w tabs3 eval "() => { q.value = '' }"
 check "Page" -w tabs3 type -- '--y teh'
 check '"--y teh"' -w tabs3 eval 'q.value'
 fails "missing <target>" -w tabs3 click
+fails "boom" -w tabs3 eval '() => { throw new Error("boom") }'
+fails "is not a field" -w tabs3 fill '#b' x
 # A port nobody listens on (port 1 is one WebKit refuses outright, and macOS 26's WebKit answers that with about:blank).
 dead=$(/usr/bin/python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 fails "navigation failed.* at http://127.0.0.1:$dead/" -w tabs3 goto "http://127.0.0.1:$dead/"
-fails "boom" -w tabs3 eval '() => { throw new Error("boom") }'
-fails "is not a field" -w tabs3 fill '#b' x
+# The tab says why, as Safari's does, keeps the address, and the agent's failed goto isn't taken for the tab moving.
+lacks "the tab moved" -w tabs3 snapshot
+check "heading \"Can.t open this page\"" -w tabs3 snapshot
 fails "no workspace\|no session" -w nobody snapshot
 "$agweb" -w tabs3 close >/dev/null 2>&1
 }
@@ -1423,6 +1426,7 @@ fails "no setting bogus; settings: adblock, autoplay" -w pset config get bogus
 fails "unload-minutes is set globally (--global) only" -w pset config set unload-minutes 10
 fails "unload-minutes takes 0, 10, 30, 120, not 5" config set unload-minutes 5 --global
 fails "proxy is set per profile (-p NAME) only" -w pset config set proxy socks5://127.0.0.1:1
+fails "ignore-https-errors is set per workspace (-w NAME) only" config set ignore-https-errors on --global
 fails "use -p NAME or --global, not both" -p selftest-cfg config get adblock --global
 fails "config takes list, get, set or unset, not bogus" config bogus
 fails "no workspace 'nosuch'; start it" -w nosuch config set adblock off
@@ -1434,6 +1438,7 @@ fails "no profile selftest-cfg; see agweb profile list" -p selftest-cfg config s
 check "Page" -w cfg open -p selftest-cfg
 check "profile selftest-cfg: background-audio  *off  *profile" -p selftest-cfg config set background-audio off
 check "background-audio  *off  *profile" -w cfg config get background-audio
+fails "ignore-https-errors is for a fresh workspace" -w cfg config set ignore-https-errors on
 check "workspace cfg: background-audio  *on  *workspace" -w cfg config set background-audio on
 check "workspace cfg keeps its workspace's: background-audio  *on" -w cfg config unset background-audio --global
 check "workspace cfg: background-audio  *off  *profile" -w cfg config unset background-audio

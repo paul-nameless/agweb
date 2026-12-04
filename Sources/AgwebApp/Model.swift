@@ -146,6 +146,9 @@ final class BrowserModel {
 final class Workspace: Identifiable {
     nonisolated let name: String
     let profile: String?
+    /// ignore-https-errors let a certificate through here. WebKit keeps it accepted until the workspace closes, after
+    /// the setting goes off too, so passkeys stay refused till then.
+    @ObservationIgnored var acceptedBadCertificate = false
     var tabs: [Tab] = []
     var currentID: Int?
     /// Basic and Digest logins by origin (`Address.origin`), from `--basic-auth` or the login bar; in memory only. A
@@ -909,8 +912,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
                         try await self.waitForLoad()
                     }
                 } catch {
-                    // Still no page: the next command or display tries again.
-                    if self.webView.url == nil { self.unloaded = true }
+                    // Still no page, or the error page: the next command or display tries again.
+                    await self.awaitErrorPage()
+                    if self.webView.url == nil || self.showsLoadError { self.unloaded = true }
                     throw error
                 }
             }
@@ -967,7 +971,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         unloaded = false
         await endOfUnload()
         // A fragment-only change is a same-document navigation; WebKit sends no didFinish for it.
-        if headers.isEmpty, let current = webView.url, Self.sameDocument(current, url) {
+        // Not from the error page, which only stands in for its address.
+        if headers.isEmpty, !showsLoadError, let current = webView.url, Self.sameDocument(current, url) {
             webView.load(URLRequest(url: url))
             try? await Task.sleep(for: .milliseconds(100))
             return
@@ -978,6 +983,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         } catch {
             // A URL that answers with a file leaves the page as it was: one not loaded yet, or unloaded, loads on next use.
             if pageDownloads != downloads { pendingURL = pending; unloaded = wasUnloaded }
+            await awaitErrorPage()
             throw error
         }
         // A page that sends itself on by script (an SPA's SSO check) starts that navigation just after loading;
@@ -1019,6 +1025,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @discardableResult
     func load(_ url: URL, headers: [String: String] = [:]) async throws -> Bool {
         if let refusal = Profiles.refusal(workspace.profile) { throw Failure(refusal) }
+        // This load replaces an error page still on its way (one that never commits must not hold the next command).
+        errorPagePending = false
         requestedURL = url
         loadGeneration += 1
         let generation = loadGeneration
@@ -1216,6 +1224,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         commits += 1
+        errorPagePending = false
         resubmitAllowed = false
         postedPage = loadingMethod == "POST"
         // However it got here (the person's reload, a load that bypassed loadIfPending), the page is back.
@@ -1235,8 +1244,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     /// Answers a Basic or Digest login from the workspace's, once: a refused one shows the 401 page (default handling
-    /// would resend WebKit's cached one forever). Everything else (proxies, certificates) is left to WebKit, as without
-    /// this method. Never a permanent credential: WebKit would save it in the Keychain.
+    /// would resend WebKit's cached one forever). A site's invalid certificate is accepted where the workspace has
+    /// ignore-https-errors on. Everything else (proxies, other certificates) is left to WebKit, as without this method. Never a permanent credential: WebKit would save it in the Keychain.
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
                  completionHandler: @escaping @MainActor (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         let space = challenge.protectionSpace
@@ -1245,6 +1254,12 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         if [NSURLAuthenticationMethodNegotiate, NSURLAuthenticationMethodNTLM].contains(space.authenticationMethod), !space.isProxy(),
            workspace.basicAuth[origin].map({ !$0.refused }) == true {
             return completionHandler(.rejectProtectionSpace, nil)
+        }
+        // WebKit asks about valid certificates too: only one the system refuses is let through, and marks the workspace.
+        if space.authenticationMethod == NSURLAuthenticationMethodServerTrust, !space.isProxy(), let trust = space.serverTrust,
+           workspace.ignoresHTTPSErrors, !SecTrustEvaluateWithError(trust, nil) {
+            workspace.acceptedBadCertificate = true
+            return completionHandler(.useCredential, URLCredential(trust: trust))
         }
         guard !space.isProxy(), [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest].contains(space.authenticationMethod) else {
             return completionHandler(.performDefaultHandling, nil)
@@ -1269,7 +1284,51 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         resubmitAllowed = false
+        errorPagePending = false
+        // Not over a load an agent started meanwhile, whose own outcome the tab shows.
+        if isExpected(navigation) { showLoadError(error as NSError) }
         loadFailed(navigation, error)
+    }
+
+    /// The error page is on its way.
+    @ObservationIgnored var errorPagePending = false
+    /// The error page shows: WebKit's own record of the address it stands in for.
+    var showsLoadError: Bool {
+        let selector = NSSelectorFromString("_unreachableURL")
+        guard webView.responds(to: selector) else { return false }
+        typealias Get = @convention(c) (AnyObject, Selector) -> NSURL?
+        return unsafeBitCast(webView.method(for: selector), to: Get.self)(webView, selector) != nil
+    }
+    /// A failed load's command returns once the error page is in: otherwise its next command would find the tab moved
+    /// there by itself, or still read the page before.
+    func awaitErrorPage() async {
+        for _ in 0..<20 where errorPagePending { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
+    /// A page that never started (a bad certificate, no such host, nothing listening) gets a page saying why, as
+    /// Safari's does, instead of a blank tab; a snapshot reads it too. Only the network's errors on web addresses: a
+    /// cancelled load was replaced, WebKit's own (a download taking over the load) leave the tab as it was, and so does
+    /// a mailto: or app link (Zoom's "open the app", then its page's "join from the browser").
+    private func showLoadError(_ error: NSError) {
+        guard error.domain == NSURLErrorDomain, error.code != NSURLErrorCancelled,
+              let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        func escaped(_ text: String) -> String {
+            text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        }
+        let html = """
+            <!doctype html><meta charset="utf-8"><meta name="color-scheme" content="light dark"><title>Can't open this page</title>
+            <body style="font: 15px -apple-system; max-width: 36em; margin: 18vh auto; padding: 0 2em; color: CanvasText">
+            <h1 style="font-size: 22px">Can't open this page</h1><p>\(escaped(error.localizedDescription))</p>
+            <p style="opacity: .6; word-break: break-all">\(escaped(url.absoluteString))</p>
+            """
+        // Safari's way: the page stands in for the address, so the tab keeps that URL and reload tries it again. No base:
+        // under the address's own, a goto to it with a #fragment was a jump inside the error page that never finished.
+        let selector = NSSelectorFromString("_loadAlternateHTMLString:baseURL:forUnreachableURL:")
+        guard webView.responds(to: selector) else { return }
+        errorPagePending = true
+        typealias Load = @convention(c) (AnyObject, Selector, NSString, NSURL?, NSURL) -> Void
+        unsafeBitCast(webView.method(for: selector), to: Load.self)(webView, selector, html as NSString, nil, url as NSURL)
     }
 
     private func loadFailed(_ navigation: WKNavigation?, _ error: Error) {
@@ -1291,7 +1350,13 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         let refused = nsError.code == NSURLErrorUserAuthenticationRequired || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(EAUTH))
         let reason = refused && Profiles.proxied(workspace.profile)
             ? "the proxy asked for a username and password, or refused the saved ones" : error.localizedDescription
-        finishLoad(Failure("navigation failed: \(reason)" + (url.map { " at \($0)" } ?? "") + (note.map { " (\($0))" } ?? "")))
+        // The setting is named where an agent meets it, rather than in the skill every session reads.
+        let certificate = nsError.domain == NSURLErrorDomain
+            && (NSURLErrorServerCertificateNotYetValid...NSURLErrorServerCertificateHasBadDate).contains(nsError.code)
+        let hint = note ?? (!certificate ? nil : workspace.profile == nil
+            ? "your own test server: agweb -w \(workspace.name) config set ignore-https-errors on"
+            : "your own test server: open it in a fresh workspace (no -p) with config set ignore-https-errors on")
+        finishLoad(Failure("navigation failed: \(reason)" + (url.map { " at \($0)" } ?? "") + (hint.map { " (\($0))" } ?? "")))
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -1429,6 +1494,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        errorPagePending = false
         // Unload.swift killed it on purpose: the next use reloads it.
         if awaitingExit {
             awaitingExit = false

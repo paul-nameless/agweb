@@ -117,7 +117,8 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
                                 fetches them now. On or off: config set adblock
   config [list]                 every setting, its value for this workspace and where it comes from (workspace,
                                 profile, global, default) with what it does: adblock, autoplay, back-forward-cache,
-                                background-audio, images, unload, unload-minutes, close-unused-days, proxy
+                                background-audio, ignore-https-errors (fresh workspaces only), images, unload,
+                                unload-minutes, close-unused-days, proxy
   config get <key>              one setting
   config set <key> <value>      for this workspace (kept across restarts); -p NAME: for that named profile, every
                                 workspace on it; --global: for everyone, every agent's workspaces too, so only when the

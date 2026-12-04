@@ -377,6 +377,10 @@ final class Passkeys: NSObject, WKScriptMessageHandlerWithReply {
         let scheme = origin.protocol.lowercased(), host = origin.host.lowercased()
         guard !scheme.isEmpty, !host.isEmpty else { throw Refusal("NotAllowedError", "a sandboxed or data: frame can't use passkeys") }
         guard WebAuthn.isSecure(scheme: scheme, host: host) else { throw Refusal("SecurityError", "passkeys need https") }
+        // There a page's https proves nothing: anyone between may be answering for the site.
+        guard !tab.workspace.ignoresHTTPSErrors, !tab.workspace.acceptedBadCertificate else {
+            throw Refusal("SecurityError", "passkeys don't answer in a workspace with ignore-https-errors on, or one where it let an invalid certificate through, until it closes")
+        }
         let originText = WebAuthn.origin(scheme: scheme, host: host, port: origin.port)
         // Native code can't read a frame's Permissions Policy, and anything the page reports could be forged.
         if !message.frameInfo.isMainFrame && !tab.isTop(originText) {
