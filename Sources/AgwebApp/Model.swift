@@ -769,6 +769,13 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored var passkeyAt = Date.distantPast
     /// What each ref shown on this page was (`button "Close"`), so an error about a ref gone since can name it.
     @ObservationIgnored var refLabels: [String: String] = [:]
+    /// What each ref was on the lines the agent read (snapshot, find, a ref new in Changes), and as it showed at and
+    /// right after the agent's own action on it (its toggle's Play and Pause): an action on the ref checks the element
+    /// still is one of those controls. Refs hold the element, and a framework that re-renders may keep it and fill
+    /// it with another control (Angular put "Create a new CCR" where "Goplay_arrow" was).
+    @ObservationIgnored var readLabels: [String: [String]] = [:]
+    /// The refs the running action acts on, taken again as they show once it ends.
+    @ObservationIgnored var actedRefs: [String] = []
     /// Where the tab was when the last command here ended. A different history entry at the next command, or a new
     /// document at another URL in the same entry (`location.replace`), means something else moved the tab: a click in
     /// the window, the page itself. A URL change inside the page (`replaceState`) doesn't count: apps do it all the time.
@@ -1236,6 +1243,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         personInputAt = .distantPast
         frameRefs.removeAll()
         refLabels.removeAll()
+        readLabels.removeAll()
         console.removeAll()
         unreadErrors = 0
         liveCaptures = 0

@@ -491,6 +491,7 @@ final class Browser {
         let response: Response
         do {
             var sections = try await run(request)
+            await rereadActed(request.workspace)
             // After the Page section's Title line.
             if let tab = model.workspaces.first(where: { $0.name == request.workspace })?.current, tab.challenged || tab.authWall != nil,
                let page = sections.firstIndex(where: { $0.context && $0.key == "page" }) {
@@ -514,6 +515,8 @@ final class Browser {
                 if workspace.tabs.count > 1, workspace.tabsShown != tabsSeen(workspace) { sections.append(tabList(workspace)) }
                 if let tab = workspace.actedOn, !tab.events.isEmpty { sections.append(events(tab)) }
             }
+            // An action that failed after it acted ("clicked … but it is still", no file chooser) may have changed it.
+            await rereadActed(request.workspace)
             response = .failure(Self.hide(secrets, in: message), sections: hidden(sections))
         }
         // A fill or script may have moved a rich editor's caret: kept as it left it, for the next key (another tab taking
@@ -888,12 +891,16 @@ final class Browser {
             if ["goto", "reload", "go-back", "go-forward"].contains(request.command) { tab.navigatedCommits = tab.commits }
         }
         let instant = options["instant"] != nil
+        tab.actedRefs = []
+        let targets = request.command == "drag" ? Array(args.prefix(2)) : request.command == "mousewheel" ? Array(args.dropFirst(2).prefix(1))
+            : Self.actsOnTarget.contains(request.command) || request.command == "upload" ? Array(args.prefix(1)) : []
         if options["js"] == nil {
-            let targets = request.command == "drag" ? Array(args.prefix(2)) : request.command == "mousewheel" ? Array(args.dropFirst(2).prefix(1)) : Self.actsOnTarget.contains(request.command) ? Array(args.prefix(1)) : []
-            for target in targets { try await awaitTarget(tab, target, request.command, options) }
+            for target in targets where request.command != "upload" { try await awaitTarget(tab, target, request.command, options) }
             // Calls the page made while the action waited are not the action's.
             tab.commandStart = Date().timeIntervalSince1970 * 1000
         }
+        // After the wait, so the element is there; a --js click and an upload act on it too.
+        for target in targets { try await checkStillShown(tab, target, request.command) }
         // The page changed since the agent's snapshot (a goto, a reload, a redirect of its own): this action's Changes
         // start from the page as it is now, not from the old one, which would read as this action navigating.
         // Only for the agent's own goto, reload or history step: a page that moved on by itself after the last action
@@ -946,8 +953,12 @@ final class Browser {
             let tree = snapshot.tree
             // Refs last as long as their element, so a line that didn't change is the same element.
             if options["diff"] != nil, let last, last.doc == snapshot.doc {
-                return describe(tab) + [Section("Changes", Snapshot.diff(from: last.tree, to: tree) ?? "no changes since the last snapshot", format: .lines)]
+                let diff = Snapshot.diff(from: last.tree, to: tree)
+                // Only what it prints is read.
+                read(tab, (diff ?? "").split(separator: "\n").compactMap { $0.hasPrefix("+ ") ? $0.dropFirst(2) : nil })
+                return describe(tab) + [Section("Changes", diff ?? "no changes since the last snapshot", format: .lines)]
             }
+            read(tab, tree.split(separator: "\n"))
             let note = options["diff"] != nil ? "no earlier snapshot of this page, so this is all of it" : nil
             return describe(tab, note: note) + [Section("Snapshot", tree.isEmpty ? "(nothing visible)" : tree)]
         case "ask":
@@ -962,6 +973,8 @@ final class Browser {
                 throw Failure("nothing on the page matches \(query.debugDescription)")
             }
             var lines = found.tree.split(separator: "\n", omittingEmptySubsequences: false)
+            // Only the lines it prints: the rest of the page's refs, read now, the agent never saw.
+            read(tab, toFile ? lines[...] : lines.prefix(PageScripts.maxSnapshotLines))
             if !toFile, lines.count > PageScripts.maxSnapshotLines {
                 let more = lines.last.flatMap { $0.hasPrefix("- (") && $0.hasSuffix("more; --max-results to see them)") ? $0 : nil }
                 lines = lines.prefix(PageScripts.maxSnapshotLines) + ["- (cut at \(PageScripts.maxSnapshotLines) lines; find --filename saves every match)"] + (more.map { [$0] } ?? [])
@@ -1763,6 +1776,51 @@ final class Browser {
         }
     }
 
+    /// A ref the agent read as one control must not act on another the page put into the same element (Angular kept
+    /// e10's element and made it "Create a new CCR"; the click created a record). Checked once, before the action:
+    /// its own lookups after (the pointer's hover can relabel "Following" to "Unfollow"), waits and reads don't.
+    private func checkStillShown(_ tab: Tab, _ target: String, _ command: String) async throws {
+        guard let read = tab.readLabels[target], let now = try await shownLabel(tab, target) else { return }
+        guard read.contains(where: { Snapshot.sameControl(Substring($0), Substring(now)) }) else {
+            throw Failure("\(target) was \(read[0]) and is \(now) now: the page put another control in its place; read it again (snapshot \(target), or a whole snapshot) before acting on it")
+        }
+        // The agent's own action may change it (a toggle's Play to Pause): what it shows now and right after the action
+        // pass too, a later refill still doesn't. Not after a hover, wheel or scroll: they don't operate it, and a list
+        // recycling its rows under the wheel is the refill this is for.
+        tab.readLabels[target] = [now]
+        if !["hover", "mousewheel", "scroll-into-view"].contains(command) { tab.actedRefs.append(target) }
+    }
+
+    /// The ref's own line as a snapshot shows it now; nil when it doesn't show (hidden, nothing to name).
+    private func shownLabel(_ tab: Tab, _ target: String) async throws -> String? {
+        var handles: [[Int]: WKFrameInfo]?
+        let line = try await snapshotTree(tab, target, in: tab.frameRefs[target], handles: &handles, limit: 1).tree
+            .split(separator: "\n").first
+        guard let line, let (label, ref) = Snapshot.refLabel(line), ref == target else { return nil }
+        return String(label)
+    }
+
+    /// After an action, done or failed: each ref it acted on is also taken as it shows now.
+    private func rereadActed(_ workspace: String) async {
+        for tab in model.workspaces.first(where: { $0.name == workspace })?.tabs ?? [] where !tab.actedRefs.isEmpty {
+            let refs = tab.actedRefs
+            tab.actedRefs = []
+            for ref in refs {
+                guard let now = try? await shownLabel(tab, ref), tab.readLabels[ref]?.contains(now) == false else { continue }
+                tab.readLabels[ref]?.append(now)
+            }
+        }
+    }
+
+    /// Records the labels on lines the agent reads, as `checkStillShown` compares them.
+    private func read(_ tab: Tab, _ lines: some Sequence<Substring>) {
+        if tab.readLabels.count > 20_000 { tab.readLabels.removeAll() }
+        for line in lines {
+            guard let (label, ref) = Snapshot.refLabel(line) else { continue }
+            tab.readLabels[String(ref)] = [String(label)]
+        }
+    }
+
     /// The page tree, and the document it came from; new elements number on from the workspace's last ref.
     private func snapshotTree(_ tab: Tab, _ target: String, whole: Bool = false) async throws -> (doc: String, tree: String) {
         var handles: [[Int]: WKFrameInfo]?
@@ -2379,6 +2437,12 @@ final class Browser {
                 tab.baselineCommits = commits
                 let lines = Snapshot.diff(from: last.tree, to: snapshot.tree)?.split(separator: "\n").map(String.init) ?? []
                 let limit = 20
+                // A ref first shown here (a dialog the click opened) is read as it shows, on the lines printed; one the
+                // agent read before keeps that, so a chained action on it is still checked against what the agent saw.
+                for line in lines.prefix(limit) where line.hasPrefix("+ ") {
+                    guard let (label, ref) = Snapshot.refLabel(line.dropFirst(2)), tab.readLabels[String(ref)] == nil else { continue }
+                    tab.readLabels[String(ref)] = [String(label)]
+                }
                 out += lines.prefix(limit)
                 if lines.count > limit { out.append("- (\(lines.count - limit) more lines; snapshot to see the page)") }
             }

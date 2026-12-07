@@ -105,3 +105,18 @@ private let page = """
     #expect(try #require(Snapshot.find("οδος", in: tree, max: 20)).tree.contains("e2"))
     #expect(try #require(Snapshot.find("file", in: tree, max: 20)).tree.contains("e3"))
 }
+
+@Test func sameControlTellsAChangingControlFromAnotherInItsPlace() {
+    #expect(Snapshot.sameControl(#"button "Like (5)""#, #"button "Like (6)""#))
+    #expect(Snapshot.sameControl(#"button "99""#, #"button "100""#))
+    #expect(Snapshot.sameControl(#"button "Save""#, #"button "Saving…""#))
+    #expect(Snapshot.sameControl(#"button "保存""#, #"button "保存中""#))
+    #expect(Snapshot.sameControl(#"button "Show more""#, #"button "Show less""#))
+    #expect(Snapshot.sameControl(#"button"#, #"button "Close""#))
+    #expect(!Snapshot.sameControl(#"button "Goplay_arrow""#, #"button "Create a new CCR""#))
+    #expect(!Snapshot.sameControl(#"button "Play""#, #"button "Pause""#))
+    #expect(!Snapshot.sameControl(#"button "Next""#, #"link "Next""#))
+    #expect(!Snapshot.sameControl(#"button "Go""#, #"button "Category""#))
+    #expect(!Snapshot.sameControl(#"button "Back to list""#, #"button "Add to cart""#))
+    #expect(Snapshot.sameControl(#"button "Follow""#, #"button "Unfollow""#))
+}

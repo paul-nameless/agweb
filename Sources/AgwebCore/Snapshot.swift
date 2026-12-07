@@ -1,3 +1,4 @@
+import Foundation
 /// Snapshot text, pruned: what changed since the last one, or the lines matching a search. Either way each line
 /// comes with the lines above it that place it in the tree, so the agent needs no full snapshot to act on it.
 public enum Snapshot {
@@ -58,6 +59,34 @@ public enum Snapshot {
             }
         }
         return out.joined(separator: "\n")
+    }
+
+    /// Whether two of a ref's labels (`button "Save"`) look like one control changing rather than another one put in
+    /// its element: the same role, and names alike. A count changing ("Like (5)", "99" to "100"), case, one name holding
+    /// the other ("保存" to "保存中", "Follow" to "Unfollow"), a shared word of three letters or more, or the same first
+    /// three letters ("Save" to "Saving…") pass; an empty name (an icon) can't be told. "Delete item 3" refilled as
+    /// "Delete item 4" slips through.
+    public static func sameControl(_ was: Substring, _ now: Substring) -> Bool {
+        func split(_ label: Substring) -> (role: Substring, name: String) {
+            guard let space = label.firstIndex(of: " ") else { return (label, "") }
+            let quoted = label[label.index(after: space)...]
+            let name = (try? JSONDecoder().decode(String.self, from: Data(quoted.utf8))) ?? String(quoted)
+            return (label[..<space], name.lowercased())
+        }
+        let (a, b) = (split(was), split(now))
+        guard a.role == b.role else { return false }
+        let (x, y) = (a.name, b.name)
+        if x.isEmpty || y.isEmpty || x == y { return true }
+        // One holding the other: from three letters, or any CJK ("保存" to "保存中"), as "Go" sits in "Category".
+        let (short, long) = x.count <= y.count ? (x, y) : (y, x)
+        if long.contains(short), short.count >= 3 || short.unicodeScalars.contains(where: { $0.value >= 0x2E80 }) { return true }
+        let noDigits = { (s: String) in s.filter { !$0.isNumber } }
+        if noDigits(x) == noDigits(y) { return true }
+        // Not the small words every label shares ("Back to list", "Add to cart").
+        let common: Set<Substring> = ["the", "and", "for", "new", "you", "your", "with", "from", "this", "that", "all", "not", "our", "are"]
+        let words = { (s: String) in Set(s.split { !$0.isLetter && !$0.isNumber }.filter { $0.count >= 3 && !common.contains($0) }) }
+        if !words(x).isDisjoint(with: words(y)) { return true }
+        return x.count >= 3 && y.count >= 3 && x.prefix(3) == y.prefix(3)
     }
 
     /// The role and name a snapshot line gives its ref ("button \"Save\"", "e12"); nil for a line without a ref.

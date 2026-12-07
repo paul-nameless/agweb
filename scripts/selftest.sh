@@ -846,6 +846,26 @@ check '"--x \\"q\\""' -w tabs3 eval 'q.value'
 check "Page" -w tabs3 eval "() => { q.value = '' }"
 check "Page" -w tabs3 type -- '--y teh'
 check '"--y teh"' -w tabs3 eval 'q.value'
+# A framework that keeps an element and fills it with another control (Angular): a box's check relabels the button, and
+# its old ref fails (clicked once before too), again on a retry, instead of clicking what is there now; snapshot <ref>
+# reads it anew. A control changing
+# its own text (a count), or the agent's own click changing it (a toggle), still takes the click.
+check "Page" -w tabs3 eval "() => { document.body.insertAdjacentHTML('beforeend', '<label><input type=checkbox id=inactive onchange=\"reuse.textContent=\'Create a new CCR\'\"> Include inactive</label><button id=reuse onclick=\"document.title=this.textContent\">Goplay_arrow</button><button id=count onclick=\"this.textContent=\'Like (6)\'\">Like (5)</button><button id=play onclick=\"this.textContent=this.textContent==\'Play\'?\'Pause\':\'Play\'\">Play</button>') }"
+tree=$("$agweb" -w tabs3 snapshot)
+box=$(printf '%s' "$tree" | sed -n 's/.*checkbox "Include inactive" \[ref=\(e[0-9]*\)\].*/\1/p')
+ref=$(printf '%s' "$tree" | sed -n 's/.*button "Goplay_arrow" \[ref=\(e[0-9]*\)\].*/\1/p')
+like=$(printf '%s' "$tree" | sed -n 's/.*button "Like (5)" \[ref=\(e[0-9]*\)\].*/\1/p')
+play=$(printf '%s' "$tree" | sed -n 's/.*button "Play" \[ref=\(e[0-9]*\)\].*/\1/p')
+check "Title: Goplay_arrow" -w tabs3 click "$ref"
+check "Page" -w tabs3 check "$box"
+fails "$ref was button \"Goplay_arrow\" and is button \"Create a new CCR\" now" -w tabs3 click "$ref"
+fails "the page put another control in its place" -w tabs3 click "$ref"
+lacks "Title: Create a new CCR" -w tabs3 snapshot "$ref"
+check "Title: Create a new CCR" -w tabs3 click "$ref"
+check "Page" -w tabs3 eval "() => { count.textContent = 'Like (7)' }"
+check "Page" -w tabs3 click "$like"
+check 'button "Pause"' -w tabs3 click "$play"
+check 'button "Play"' -w tabs3 click "$play"
 fails "missing <target>" -w tabs3 click
 fails "boom" -w tabs3 eval '() => { throw new Error("boom") }'
 fails "is not a field" -w tabs3 fill '#b' x
