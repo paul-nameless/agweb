@@ -513,7 +513,8 @@ if !isServing(socket) {
 }
 
 // Commands time out inside the app (pages 30 s, scripts 30 s, downloads 120 s, after the page's 30 s for a URL that
-// answers with a file, or up to 60 s for a click's slow answer); this only catches a wedged app.
+// answers with a file, or up to 60 s for a click's slow answer); this only catches a wedged app, and the app then stops
+// the command when this CLI goes.
 // Typing at a person's pace averages about 0.25 s a key, so long text gets longer.
 // A wait gets its own timeout, or its fixed pause, plus room for the reply.
 // wait, and actions waiting for their target, may take up to --timeout before they answer.

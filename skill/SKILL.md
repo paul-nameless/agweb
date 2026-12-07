@@ -49,7 +49,7 @@ agweb -w task open -p work https://app.example.com # lands logged in if the prof
 agweb -w task fill 'role=textbox[name="Email"]' "$EMAIL" # credentials come from the project (pass, env), never from you
 agweb -w task fill 'role=textbox[name="Password"]' --secret-cmd 'pass show site' # never "$(pass show site)": that puts it in your transcript
 agweb -w task click 'role=button[name="Sign in"]' && agweb -w task wait --url=/dashboard --timeout=60000
-agweb -w task ask "Please sign in, then click Done" --url=/dashboard # no credentials: hand the tab to the person
+agweb -w task ask "Please sign in, then click Done" --url=/dashboard # no credentials: hand the tab to the person; it waits up to --timeout (10 min), so run it in the background or with a shell timeout above that: when your shell kills it, the person's bar goes too
 ```
 
 The profile is fixed at `open`: `close`, then `open -p`. `--secret-cmd CMD` (`pass show site`, `op read op://vault/site/password`, `bw get password site`) and `--secret-file PATH` take the first line; the value shows as `<hidden>` in every reply.

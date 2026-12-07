@@ -1359,7 +1359,21 @@ wait $asking || fail "ask did not return when its text appeared: $(cat "$dir/ask
 grep -q 'text "Logged in as tester" (the person didn' "$dir/ask.out" || fail "ask's reply: $(cat "$dir/ask.out")"
 check '"asking":null' list --json
 fails "timed out after 0.5 s waiting for the person" -w asker ask "Nobody will click" --timeout=500
+# An ask whose CLI is killed (an agent's shell stopped) frees the workspace at once, not after its 10 minutes.
+"$agweb" -w asker ask "Nobody will answer" --timeout=600000 >/dev/null 2>&1 &
+asking=$!
+for _ in $(seq 50); do "$agweb" list --json 2>/dev/null | grep -q '"asking":"Nobody will answer"' && break; sleep 0.1; done
+kill $asking; wait $asking 2>/dev/null
+start=$(now)
+check "Result" -w asker eval "() => 1"
+/usr/bin/python3 -c "import sys; sys.exit(0 if $(now) - $start < 3 else 1)" || fail "a killed ask still held the workspace"
+check '"asking":null' list --json
+# close stops a long wait in its workspace instead of queueing behind it.
+"$agweb" -w asker wait --text=never-shows --timeout=600000 >"$dir/stopped.out" 2>&1 &
+waiting=$!
+sleep 1.5
 check "closed" -w asker close
+wait $waiting; grep -q "stopped: agweb close ended the workspace" "$dir/stopped.out" || fail "close didn't stop the wait: $(cat "$dir/stopped.out")"
 }
 ( failures=0; lane_asker; echo "$failures" >"$dir/asker.fail" ) >"$dir/asker.out" 2>&1 & asking_lane=$!
 echo "== workspaces run in parallel (two 2 s evals, waited for after the next section)"

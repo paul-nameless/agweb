@@ -83,7 +83,8 @@ public struct Failure: Error, CustomStringConvertible {
     public init(_ description: String) { self.description = description }
 }
 
-// Plain AF_UNIX sockets: one JSON request line in, one JSON response out, then close.
+// Plain AF_UNIX sockets: one JSON request line in, one JSON response out, then close. The client keeps its side open
+// until the answer: closing or shutting it down means it went away, and its command stops (serve).
 
 private func unixAddress(_ path: String) throws -> sockaddr_un {
     var addr = sockaddr_un()
@@ -167,8 +168,44 @@ public func sendRequest(_ request: Request, path: String, timeout: Int) -> Respo
     return try? JSONDecoder().decode(Response.self, from: readAll(fd, untilNewline: false))
 }
 
+/// The connection a request came on: `onHangUp` runs once if its CLI goes away before the answer (killed, interrupted),
+/// so a long command (an hour's `ask`) doesn't hold its workspace for nobody.
+public final class Client: @unchecked Sendable {
+    private let lock = NSLock()
+    private var hungUp = false
+    private var callback: (@Sendable () -> Void)?
+
+    public init() {}
+
+    /// Set after the hang-up: runs at once.
+    public func onHangUp(_ body: @escaping @Sendable () -> Void) {
+        lock.lock()
+        let now = hungUp
+        if !now { callback = body }
+        lock.unlock()
+        if now { body() }
+    }
+
+    func hangUp() {
+        lock.lock()
+        let body = hungUp ? nil : callback
+        hungUp = true
+        callback = nil
+        lock.unlock()
+        body?()
+    }
+}
+
+/// A reply handed from the command's task to the socket's cancel handler.
+private final class Answer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+    func put(_ reply: Data) { lock.lock(); data = reply; lock.unlock() }
+    func take() -> Data? { lock.lock(); defer { data = nil; lock.unlock() }; return data }
+}
+
 /// Answers each connection on `path` with `handler`, on a background thread, for the life of the process.
-public func serve(path: String, handler: @escaping @Sendable (Request) async -> Response) throws {
+public func serve(path: String, handler: @escaping @Sendable (Request, Client) async -> Response) throws {
     var addr = try unixAddress(path)
     try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
     unlink(path)
@@ -192,16 +229,38 @@ public func serve(path: String, handler: @escaping @Sendable (Request) async -> 
             setTimeouts(client, seconds: 10)
             DispatchQueue.global().async {
                 let data = readAll(client, untilNewline: true)
+                // The CLI sends nothing after its line, so the socket turning readable while the command runs means
+                // it closed (EOF) or broke. The answer is written and the socket closed in the source's cancel handler,
+                // which runs after its last event: never while the watch may still look at it, nor after a reuse.
+                let connection = Client()
+                let answer = Answer()
+                let watch = DispatchSource.makeReadSource(fileDescriptor: client, queue: .global())
+                watch.setEventHandler {
+                    var byte: UInt8 = 0
+                    let n = recv(client, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
+                    // Bytes after the line are dropped: left there, the source would fire again at once, all along.
+                    if n > 0 { var junk = [UInt8](repeating: 0, count: 4096); _ = recv(client, &junk, junk.count, MSG_DONTWAIT); return }
+                    guard n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) else { return }
+                    connection.hangUp()
+                    watch.cancel()
+                }
+                watch.setCancelHandler {
+                    if let reply = answer.take() {
+                        setTimeouts(client, seconds: 30)
+                        writeAll(client, reply)
+                    }
+                    close(client)
+                }
+                watch.activate()
                 Task {
                     let response: Response
                     if let request = try? JSONDecoder().decode(Request.self, from: data) {
-                        response = await handler(request)
+                        response = await handler(request, connection)
                     } else {
                         response = .failure("malformed request")
                     }
-                    setTimeouts(client, seconds: 30)
-                    writeAll(client, (try? JSONEncoder().encode(response)) ?? Data())
-                    close(client)
+                    answer.put((try? JSONEncoder().encode(response)) ?? Data())
+                    watch.cancel()
                 }
             }
         }

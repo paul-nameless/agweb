@@ -13,8 +13,9 @@ final class Browser {
     /// since a profile's pages are shared.
     private var secrets: Set<String> = []
     private var queues: [String: Task<Response, Never>] = [:]
-    /// Each workspace's running command and when it started, for a queued one that gives up.
-    private var running: [String: (command: String, since: Date)] = [:]
+    /// Each workspace's running command, when it started (for a queued one that gives up) and its turn (whose CLI may
+    /// go away: leftBy).
+    private var running: [String: (command: String, since: Date, turn: Turn)] = [:]
     /// Each workspace's queued commands, in order, until their turn.
     private var waiting: [String: [Turn]] = [:]
     /// Unload.swift: the memory pressure source it listens to, and until when its last warning holds.
@@ -280,6 +281,9 @@ final class Browser {
 
     func closeWorkspace(_ workspace: Workspace) {
         // From the sidebar, outside the workspace's queue; an agent's close has already stopped it.
+        if let command = running[workspace.name]?.command, command != "close" {
+            stops[workspace.name] = stops[workspace.name] ?? "stopped: the workspace was closed"
+        }
         if workspace.recorder != nil { Task { _ = await describeStop(workspace) } }
         for tab in workspace.tabs { closeTab(tab) }
         workspace.contentController.removeAllScriptMessageHandlers()
@@ -338,12 +342,13 @@ final class Browser {
     // MARK: Commands
 
     /// Commands for one workspace run one at a time, in arrival order; different workspaces run concurrently.
-    func handle(_ request: Request) async -> Response {
+    func handle(_ request: Request, client: Client? = nil) async -> Response {
         // agweb works in the background, where App Nap would throttle its timers and main thread: a goto after idle took
         // 0.75 s instead of 0.37 s. Only while a command waits or runs; idle pages may still nap.
         let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "an agent's command")
         defer { ProcessInfo.processInfo.endActivity(activity) }
         let turn = Turn(command: request.command)
+        client?.onHangUp { [weak self] in Task { @MainActor in self?.leftBy(request.workspace, turn) } }
         let response = await enqueue(request, turn)
         #if AGWEB_COMMAND_LOG
         // execute logs what ran; one that gave up in the queue never got there.
@@ -354,6 +359,13 @@ final class Browser {
 
     private func enqueue(_ request: Request, _ turn: Turn) async -> Response {
         let workspace = request.workspace
+        // These end workspaces, so what runs there (an hour's ask the person never answers) stops now, and close's own
+        // workspace stays stopped until close's turn: a long wait queued between must not start and hold it again.
+        switch request.command {
+        case "close": closing[workspace, default: 0] += 1; turn.closes = workspace
+        case "close-all", "quit": for name in running.keys { stops[name] = "stopped: agweb \(request.command) ended the workspace" }
+        default: break
+        }
         let previous = queues[workspace]
         waiting[workspace, default: []].append(turn)
         let work = Task { @MainActor () -> Response in
@@ -361,8 +373,13 @@ final class Browser {
             self.waiting[workspace]?.removeAll { $0 === turn }
             if let reason = turn.gaveUp { return .failure(reason) }
             turn.started = true
-            self.running[workspace] = (request.command, Date())
-            defer { self.running[workspace] = nil }
+            self.closed(by: turn)
+            self.running[workspace] = (request.command, Date(), turn)
+            defer {
+                turn.finished = true
+                self.running[workspace] = nil
+                self.stops[workspace] = nil
+            }
             // The compiled rules from last time, found in milliseconds: the first page after a launch is filtered too.
             await AdBlock.shared.loading?.value
             return await self.execute(request)
@@ -394,15 +411,48 @@ final class Browser {
         return .failure(turn.gaveUp!)
     }
 
-    /// Run late rather than give up, answering that they will: they end things (a workspace, a recording, the app) or don't use the workspace.
+    /// Run late rather than give up, answering that they will: they end things (a workspace, a recording, the app) or don't
+    /// use the workspace. One whose CLI went away before its turn doesn't run (leftBy).
     static let runLate: Set = ["close", "close-all", "video-stop", "quit", "update", "list", "dashboard", "install-skill",
                                "install-cli", "adblock", "config", "profile"]
+
+    /// The CLI that sent `turn` went away (killed, Ctrl-C, its own timeout): queued, it never runs (a runLate one
+    /// included); running, its waits stop (wait, ask, an action waiting for its target).
+    private func leftBy(_ workspace: String, _ turn: Turn) {
+        guard !turn.finished else { return }
+        if !turn.started {
+            turn.gaveUp = turn.gaveUp ?? "the agweb command that sent it ended before it ran"
+            turn.deadline?.cancel()
+            closed(by: turn)
+        } else if running[workspace]?.turn === turn {
+            stops[workspace] = "stopped: the agweb command that sent it ended (killed or interrupted)"
+        }
+    }
+
+    /// Why the workspace's running command must stop, checked by its waits (wait, ask, an action waiting for its
+    /// target): its CLI went away, or close-all, quit or the sidebar ended the workspace. Cleared when it ends.
+    private var stops: [String: String] = [:]
+    /// Workspaces with a close queued: everything before it there stops waiting.
+    private var closing: [String: Int] = [:]
+    private func checkStop(_ workspace: Workspace) throws {
+        if let reason = stops[workspace.name] { throw Failure(reason) }
+        if closing[workspace.name] != nil { throw Failure("stopped: agweb close ended the workspace") }
+    }
+    /// A close's turn came, or it gave up: it no longer holds back its workspace.
+    private func closed(by turn: Turn) {
+        guard let name = turn.closes else { return }
+        turn.closes = nil
+        closing[name] = closing[name].flatMap { $0 > 1 ? $0 - 1 : nil }
+    }
 
     /// A queued command's place: it runs when the one before ends, unless it gave up first (and why).
     private final class Turn {
         let command: String
         let arrived = Date()
         var started = false
+        var finished = false
+        /// The workspace a queued close holds back.
+        var closes: String?
         var gaveUp: String?
         var deadline: Task<Void, Never>?
         init(command: String) { self.command = command }
@@ -1532,7 +1582,12 @@ final class Browser {
             guard (0...600_000).contains(ms) else { throw Failure("wait takes up to 600000 ms") }
             // A recording shows the whole wait: the agent paused so the viewer can read something.
             tab.workspace.recorder?.hold(ms / 1000)
-            try await Task.sleep(for: .milliseconds(ms))
+            // In steps, so a CLI that goes away or a close stops it.
+            let end = ProcessInfo.processInfo.systemUptime + ms / 1000
+            while case let left = end - ProcessInfo.processInfo.systemUptime, left > 0 {
+                try checkStop(tab.workspace)
+                try await Task.sleep(for: .seconds(min(0.1, left)))
+            }
             return ("waited \(Int(ms)) ms", tab)
         }
         guard let condition = condition(tab, arg, options) else {
@@ -1540,7 +1595,7 @@ final class Browser {
         }
         let waited: Double
         do {
-            waited = try await poll(timeout, condition.what, condition.check)
+            waited = try await poll(timeout, condition.what, in: tab.workspace, condition.check)
             if condition.matched() !== tab { return ("waited \(String(format: "%.1f", waited)) s for \(condition.what)\(elsewhere(condition.matched(), tab))", condition.matched()) }
         } catch let error as Failure where error.description.hasPrefix("timed out") && arg != nil && options["gone"] == nil {
             guard let arg else { throw error }
@@ -1630,6 +1685,8 @@ final class Browser {
             throw Failure("--timeout is milliseconds, up to 3600000")
         }
         let condition = condition(tab, target, options)
+        // Before the window and bar show: an ask a queued close will stop must not bring them up.
+        try checkStop(tab.workspace)
         final class Flag { var on = false }
         let done = Flag()
         tab.asking = message
@@ -1642,7 +1699,7 @@ final class Browser {
         }
         // Asked on a page wanting a Basic login and given no condition: done once a page without one has loaded.
         let wall = condition == nil ? tab.authWall?.origin : nil
-        let waited = try await poll(ms / 1000, "the person (\(message))") {
+        let waited = try await poll(ms / 1000, "the person (\(message))", in: tab.workspace) {
             guard tab.webView.window != nil else { throw Failure("the tab was closed while asking the person") }
             if done.on { return true }
             if wall != nil { return tab.authWall == nil && !tab.webView.isLoading }
@@ -1656,7 +1713,7 @@ final class Browser {
     }
 
     /// Checks every 100 ms until `check` holds; the seconds it took.
-    private func poll(_ timeout: Double, _ what: String, _ check: () async throws -> Bool) async throws -> Double {
+    private func poll(_ timeout: Double, _ what: String, in workspace: Workspace, _ check: () async throws -> Bool) async throws -> Double {
         let start = ProcessInfo.processInfo.systemUptime
         var ambiguousSince: Double?
         while true {
@@ -1676,6 +1733,8 @@ final class Browser {
             } catch {
                 ambiguousSince = nil
             }
+            // Only once it has to wait: a target already there still gets its click while a close is queued.
+            try checkStop(workspace)
             if ProcessInfo.processInfo.systemUptime - start > timeout { throw Failure("timed out after \(timeout < 10 ? String(format: "%.1f", timeout) : String(Int(timeout))) s waiting for \(what)") }
             try await Task.sleep(for: .milliseconds(100))
         }
@@ -1696,7 +1755,7 @@ final class Browser {
         let enabled = enabled ?? ["click", "dblclick", "fill", "select"].contains(command)
         let state = { try await tab.call(PageScripts.present, ["target": target, "gone": false, "attached": attached, "enabled": enabled], timeout: 3) }
         do {
-            _ = try await poll(ms / 1000, target) { try await state() == "true" }
+            _ = try await poll(ms / 1000, target, in: tab.workspace) { try await state() == "true" }
         } catch let error as Failure where error.description.hasPrefix("timed out") {
             if (try? await state()) == "disabled" {
                 throw Failure("\(target) is disabled after \(Int(ms)) ms; wait for it with: wait <target> --enabled --timeout=<ms>, or act on it anyway with --timeout=0")

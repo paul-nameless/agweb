@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         browser.scheduleUnloadIdle()
         browser.startUsage()
         do {
-            try serve(path: path) { request in await browser.handle(request) }
+            try serve(path: path) { request, client in await browser.handle(request, client: client) }
         } catch {
             FileHandle.standardError.write(Data("cannot listen on \(path): \(error)\n".utf8))
             exit(1)
