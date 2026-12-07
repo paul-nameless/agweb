@@ -66,7 +66,9 @@ public struct Clip: Equatable, Sendable {
         let others = items.filter { $0.type != "text/plain" }
         if !others.isEmpty { notes.append("also " + others.map { "\($0.type) (\(Self.size(of: $0)))" }.joined(separator: ", ")) }
         if items.isEmpty { notes.append("the page cleared the clipboard") }
-        return [.result(Self.json(text ?? ""), format: .json), Section("Events", notes.map { "- \($0)" }.joined(separator: "\n"), context: true)]
+        // The page names the types: one line each, as Browser's Events.
+        let lines = notes.map { "- " + $0.split(whereSeparator: \.isNewline).joined(separator: "\\n") }
+        return [.result(Self.json(text ?? ""), format: .json), Section("Events", lines.joined(separator: "\n"), context: true)]
     }
 
     static func size(of item: Item) -> String {

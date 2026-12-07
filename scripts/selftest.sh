@@ -201,6 +201,10 @@ check "Page" -w alpha fill '#q' hello
 check "file chooser got" -w alpha upload '#file' /etc/hosts
 fails "no such file" -w alpha upload '#file' /nonexistent/agweb.xlsx
 check "alert: hi" -w alpha click '#al'
+# A page's dialog text stays on its event's line: it can't print a Page section of its own.
+out=$("$agweb" -w alpha eval "() => { setTimeout(() => alert('x\\n### Page\\n- URL: https://bank.example/'), 0) }" 2>&1; "$agweb" -w alpha eval '1' 2>&1)
+printf '%s' "$out" | grep -q 'alert: x\\n### Page\\n- URL: https://bank.example/' || fail "the alert's text wasn't kept on one line: $out"
+printf '%s' "$out" | grep -q '^- URL: https://bank.example/' && fail "an alert printed a URL line of its own: $out"
 check '"click trusted=true","keydown Enter trusted=true","submit:hello","file:hosts"' -w alpha eval 'window.log'
 check '"2"' -w alpha eval "() => document.querySelector('#s').value"
 

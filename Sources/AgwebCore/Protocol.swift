@@ -80,7 +80,9 @@ public enum Agweb {
 
 public struct Failure: Error, CustomStringConvertible {
     public let description: String
-    public init(_ description: String) { self.description = description }
+    /// Shown after the error line, as sections of their own: the message itself is one line (Browser.oneLine).
+    public var sections: [Section] = []
+    public init(_ description: String, sections: [Section] = []) { self.description = description; self.sections = sections }
 }
 
 // Plain AF_UNIX sockets: one JSON request line in, one JSON response out, then close. The client keeps its side open
