@@ -149,7 +149,8 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
 
 --instant                       pointer verbs, scrolling, upload and type act at once instead of at human speed
 --timeout=MS                    actions wait this long for their target to show (default 5000) and for anything covering it
-                                to go (default 1000); 0: don't wait; wait: 30000
+                                to go (default 1000); 0: don't wait; wait: 30000; goto, open and tab-new: for the page to
+                                load (default 30000)
 --filename=PATH                 snapshot, find, markdown, eval, request and response-body: write the answer to a file instead
 --download-dir=DIR              where downloads nobody named go (default $AGWEB_DOWNLOAD_DIR, else .agweb/)
 --raw                           print only the answer (eval's value, a snapshot, tab-list's tabs), eval's strings unquoted; events and notes go to stderr
@@ -512,14 +513,16 @@ if !isServing(socket) {
     if !waitForSocket(15) { fail("agweb did not start listening on \(socket)") }
 }
 
-// Commands time out inside the app (pages 30 s, scripts 30 s, downloads 120 s, after the page's 30 s for a URL that
-// answers with a file, or up to 60 s for a click's slow answer); this only catches a wedged app, and the app then stops
-// the command when this CLI goes.
+// Commands time out inside the app (pages 30 s or goto's --timeout, scripts 30 s, downloads 120 s after the page's wait
+// for a URL that answers with a file, or up to 60 s for a click's slow answer); this only catches a wedged app, and the
+// app then stops the command when this CLI goes.
 // Typing at a person's pace averages about 0.25 s a key, so long text gets longer.
 // A wait gets its own timeout, or its fixed pause, plus room for the reply.
-// wait, and actions waiting for their target, may take up to --timeout before they answer.
+// wait, and actions waiting for their target, may take up to --timeout before they answer; a page load too, and then a
+// download of the file it turned out to be.
 let waitSeconds = max(Int(options["timeout"] ?? "") ?? (command == "wait" ? 30_000 : command == "ask" ? 600_000 : 0), command == "wait" ? Int(args.first ?? "") ?? 0 : 0) / 1000 + 30
-let timeout = max(["download", "goto", "open", "tab-new"].contains(command) ? 200 : 120, waitSeconds) + (command == "type" && options["instant"] == nil ? args.joined().count : 0)
+let loads = ["goto", "open", "tab-new"].contains(command)
+let timeout = max(["download", "goto", "open", "tab-new"].contains(command) ? 200 : 120, waitSeconds + (loads ? 130 : 0)) + (command == "type" && options["instant"] == nil ? args.joined().count : 0)
 guard let response = sendRequest(Request(workspace: workspace, command: command, args: args, options: options, timeout: timeout), path: socket, timeout: timeout) else {
     fail("no response from agweb on \(socket)")
 }

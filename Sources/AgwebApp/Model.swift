@@ -971,7 +971,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     /// `headers`: sent with this page load and its redirects, not its subresources; a load by address later (an
     /// unloaded tab coming back, a relaunch) goes without them.
-    func goto(_ url: URL, headers: [String: String] = [:]) async throws {
+    func goto(_ url: URL, headers: [String: String] = [:], timeout: Double = 30) async throws {
         let (pending, wasUnloaded, downloads) = (pendingURL, unloaded, pageDownloads)
         pendingURL = nil
         initialLoad = nil
@@ -984,9 +984,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
             try? await Task.sleep(for: .milliseconds(100))
             return
         }
-        guard try await load(url, headers: headers) else { return }
+        guard try await load(url, headers: headers, silent: 600) else { return }
         do {
-            try await waitForLoad()
+            try await waitForLoad(seconds: timeout)
         } catch {
             // A URL that answers with a file leaves the page as it was: one not loaded yet, or unloaded, loads on next use.
             if pageDownloads != downloads { pendingURL = pending; unloaded = wasUnloaded }
@@ -1030,7 +1030,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// Every first load goes through here, so a profile's saved session cookies are back before any page asks.
     /// False when a later load replaced this one while the cookies were coming back.
     @discardableResult
-    func load(_ url: URL, headers: [String: String] = [:]) async throws -> Bool {
+    /// `silent`: how long the server may stay quiet; WebKit's default 60 s, 10 min for a goto (Tab.request).
+    func load(_ url: URL, headers: [String: String] = [:], silent: Double = 60) async throws -> Bool {
         if let refusal = Profiles.refusal(workspace.profile) { throw Failure(refusal) }
         // This load replaces an error page still on its way (one that never commits must not hold the next command).
         errorPagePending = false
@@ -1041,12 +1042,16 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         guard generation == loadGeneration else { return false }
         expected = url.isFileURL
             ? webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
-            : webView.load(Self.request(url, headers))
+            : webView.load(Self.request(url, headers, silent: silent))
         return true
     }
 
-    private static func request(_ url: URL, _ headers: [String: String]) -> URLRequest {
-        var request = URLRequest(url: url)
+    /// A goto's server may stay silent as long as its longest wait (--timeout, 10 min): WebKit's request gave up after 60 s
+    /// otherwise (a 70 s answer failed with "The request timed out"), and a page agweb stopped waiting for must go on
+    /// loading for `wait --load`, as the timeout error says. Other loads (a reopened tab, the person's) keep 60 s, so a
+    /// dead server doesn't keep a tab loading, and every command on it settling, for 10 min.
+    private static func request(_ url: URL, _ headers: [String: String], silent: Double) -> URLRequest {
+        var request = URLRequest(url: url, timeoutInterval: silent)
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
         return request
     }
@@ -1065,12 +1070,17 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         return ca == cb
     }
 
-    func waitForLoad() async throws {
+    /// `seconds`: a goto's --timeout; 30 s otherwise. A page past it goes on loading, so the error says how to wait for
+    /// it (an admin page's 60 s query failed the goto with no way out named).
+    func waitForLoad(seconds: Double = 30) async throws {
         loadWaiter?.resume()
         loadTimeout?.cancel()
         loadTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(30))
-            if !Task.isCancelled { self?.finishLoad(Failure("timed out waiting for the page to load")) }
+            try? await Task.sleep(for: .seconds(seconds))
+            let shown = seconds < 10 ? String(format: "%.1f", seconds) : String(Int(seconds))
+            if !Task.isCancelled {
+                self?.finishLoad(Failure("timed out after \(shown) s waiting for the page to load; it may still be loading: wait --load --timeout=MS waits for it, and goto --timeout=MS waits longer next time"))
+            }
         }
         try await withCheckedThrowingContinuation { loadWaiter = $0 }
     }

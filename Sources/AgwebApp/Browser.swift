@@ -435,8 +435,10 @@ final class Browser {
     /// Workspaces with a close queued: everything before it there stops waiting.
     private var closing: [String: Int] = [:]
     private func checkStop(_ workspace: Workspace) throws {
-        if let reason = stops[workspace.name] { throw Failure(reason) }
-        if closing[workspace.name] != nil { throw Failure("stopped: agweb close ended the workspace") }
+        if let reason = stopReason(workspace) { throw Failure(reason) }
+    }
+    private func stopReason(_ workspace: Workspace) -> String? {
+        stops[workspace.name] ?? (closing[workspace.name] != nil ? "stopped: agweb close ended the workspace" : nil)
     }
     /// A close's turn came, or it gave up: it no longer holds back its workspace.
     private func closed(by turn: Turn) {
@@ -694,7 +696,7 @@ final class Browser {
             if let text = args.first {
                 let url = try Address.url(text)
                 try storeBasicAuth(options, for: url, in: workspace)
-                if let saved = try await goto(tab, url, headers: try headers(options), to: options["filename"]) {
+                if let saved = try await goto(tab, url, headers: try headers(options), to: options["filename"], timeout: try loadTimeout(options)) {
                     return [Section("Download", saved)] + describe(tab)
                 }
             } else {
@@ -766,7 +768,7 @@ final class Browser {
                 // Loading it is the agent's work, though nothing wakes it: the green dot shows meanwhile.
                 let address = try Address.url(url)
                 workspace.working(on: tab)
-                if let saved = try await goto(tab, address, to: options["filename"]) {
+                if let saved = try await goto(tab, address, to: options["filename"], timeout: try loadTimeout(options)) {
                     return [Section("Download", saved)] + describe(tab)
                 }
                 // The list shows where it landed; left pending, the note would sit by the next command's URL.
@@ -921,7 +923,7 @@ final class Browser {
         case "goto":
             let url = try Address.url(try arg(0, "url"))
             try storeBasicAuth(options, for: url, in: workspace)
-            if let saved = try await goto(tab, url, headers: try headers(options), to: options["filename"]) {
+            if let saved = try await goto(tab, url, headers: try headers(options), to: options["filename"], timeout: try loadTimeout(options)) {
                 return [Section("Download", saved)] + describe(tab)
             }
         case "reload":
@@ -1412,22 +1414,35 @@ final class Browser {
     /// Loads `url` in the tab (goto, open, tab-new). A URL that answers with a file (an attachment, a type WebKit can't
     /// show) is downloaded, to `path` if given, and WebKit stops the load ("Frame load interrupted"): then the saved
     /// path, once that download ends.
-    private func goto(_ tab: Tab, _ url: URL, headers: [String: String] = [:], to path: String?) async throws -> String? {
+    private func goto(_ tab: Tab, _ url: URL, headers: [String: String] = [:], to path: String?, timeout: Double = 30) async throws -> String? {
         tab.downloadPath = path.map { URL(fileURLWithPath: $0) }
         defer { tab.downloadPath = nil }
         let (decided, started, address) = (tab.pageDownloads, tab.pageDownloadsStarted, tab.url)
+        // Stopped already (a close queued behind it): no load at all.
+        try checkStop(tab.workspace)
+        // A load waits up to --timeout (10 min): its CLI going away or a close ends the wait, as they end a wait's. On
+        // every tick, not once: one before the load's wait has begun (a profile's cookies restoring) would be lost.
+        let watch = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                // WebKit's load too: left going, the next command would wait for the page nobody wants.
+                if let reason = self?.stopReason(tab.workspace) { tab.webView.stopLoading(); tab.finishLoad(Failure(reason)) }
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+        }
+        defer { watch.cancel() }
         do {
-            try await tab.goto(url, headers: headers)
+            try await tab.goto(url, headers: headers, timeout: timeout)
             return nil
         } catch {
             guard tab.pageDownloads > decided else { throw error }
             // The page stays as it was: the file's address, which WebKit showed while asking, is not the tab's.
             tab.url = address
-            for _ in 0..<50 where tab.pageDownloadsStarted == started { try await Task.sleep(for: .milliseconds(100)) }
+            for _ in 0..<50 where tab.pageDownloadsStarted == started { try checkStop(tab.workspace); try await Task.sleep(for: .milliseconds(100)) }
             guard tab.pageDownloadsStarted > started else { throw error }
             let download = started + 1
             tab.pageDownloadResults = tab.pageDownloadResults.filter { $0.key >= download }
-            for _ in 0..<1200 where tab.pageDownloadResults[download] == nil { try await Task.sleep(for: .milliseconds(100)) }
+            // Stopped, a file already downloading still arrives (WebKit's own download): Events lists it once saved.
+            for _ in 0..<1200 where tab.pageDownloadResults[download] == nil { try checkStop(tab.workspace); try await Task.sleep(for: .milliseconds(100)) }
             guard let result = tab.pageDownloadResults.removeValue(forKey: download) else {
                 throw Failure("\(url.lastPathComponent) did not finish downloading within 2 minutes; it goes on, and Events lists it once saved")
             }
@@ -2460,6 +2475,14 @@ final class Browser {
             out.append("- navigated: snapshot for the new page")
         }
         return out.isEmpty ? [] : [Section("Changes", out.joined(separator: "\n"), format: .lines)]
+    }
+
+    /// How long goto, open and tab-new wait for the page: --timeout, else 30 s.
+    private func loadTimeout(_ options: [String: String]) throws -> Double {
+        guard let text = options["timeout"] else { return 30 }
+        // Whole milliseconds, as the CLI reads them for its own wait.
+        guard let ms = Int(text), (1...600_000).contains(ms) else { throw Failure("--timeout is milliseconds, 1 to 600000, for the page to load") }
+        return Double(ms) / 1000
     }
 
     /// Commands whose first argument is an element to act on (drag: both), which they wait for.

@@ -873,6 +873,9 @@ check 'button "Play"' -w tabs3 click "$play"
 fails "missing <target>" -w tabs3 click
 fails "boom" -w tabs3 eval '() => { throw new Error("boom") }'
 fails "is not a field" -w tabs3 fill '#b' x
+# A slow page: goto's --timeout sets how long it waits, and the error says how to wait for the rest.
+fails "timed out after 0.5 s waiting for the page to load; it may still be loading: wait --load" -w tabs3 goto "$u?delay=2000" --timeout=500
+check "the page to load" -w tabs3 wait --load --timeout=10000
 # A port nobody listens on (port 1 is one WebKit refuses outright, and macOS 26's WebKit answers that with about:blank).
 dead=$(/usr/bin/python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 fails "navigation failed.* at http://127.0.0.1:$dead/" -w tabs3 goto "http://127.0.0.1:$dead/"
