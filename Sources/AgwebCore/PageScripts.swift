@@ -211,7 +211,7 @@ public enum PageScripts {
     };
     const several = (part, nth, target, roots) => pick(/^(role|text)=/.test(part) ? matchesOf(part, roots) : css(part, roots), nth, target, part);
     const find = (target) => {
-      // A final nth first, as always: role=button[name=Don't] >> nth=0 has an apostrophe that reads as a quote.
+      // A final nth first, as always, whatever the parts before it hold.
       const end = /^(.*?)\\s*>>\\s*nth=(-?\\d+)$/.exec(target);
       const rest = end ? end[1] : target;
       // Usually an unset shell variable (`fill "$REF" x`); querySelectorAll('') would only say "invalid selector".
