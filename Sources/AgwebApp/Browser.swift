@@ -1400,8 +1400,13 @@ final class Browser {
     /// which a new tab would only show); returns the saved path.
     private func download(_ tab: Tab, target: String, to path: String?, js: Bool, instant: Bool, refuseCovered: Double?) async throws -> String {
         let earlier = Set(tab.workspace.tabs.map(ObjectIdentifier.init))
-        // Tabs the click opened, which addPopup gave wantsFile and downloadPath; they start with no downloads.
-        var popups: [Tab] { tab.workspace.tabs.filter { $0.opener === tab && !earlier.contains(ObjectIdentifier($0)) } }
+        // Tabs the click opened, or a tab it opened did (an export page opening the file), which addPopup gave wantsFile
+        // and downloadPath; they start with no downloads.
+        var popups: [Tab] {
+            tab.workspace.tabs.filter { new in
+                !earlier.contains(ObjectIdentifier(new)) && sequence(first: new, next: { $0.opener }).dropFirst().contains { $0 === tab }
+            }
+        }
         tab.downloadPath = path.map { URL(fileURLWithPath: $0) }
         tab.wantsFile = true
         defer {
@@ -1426,17 +1431,18 @@ final class Browser {
             waited += 1
         }
         guard let source = starter() else { throw Failure("no download started within \(waited / 10) s of clicking \(target)") }
-        source.wantsFile = false
+        // The file has its path: another answer in these tabs (the person's click meanwhile) is a page again.
+        for each in [tab] + popups { each.wantsFile = false; if each !== source { each.downloadPath = nil } }
         // The page stays as it was: the file's address, which WebKit showed while asking, is not the tab's (as in goto).
         if tab.pageDownloads > decided, tab.commits == commits { tab.url = address }
         let before = source === tab ? ended : 0
         for _ in 0..<1200 where source.downloadsEnded.count == before { try await Task.sleep(for: .milliseconds(100)) }
         // A tab opened only to hand over the file is left with no page: it goes, as in other browsers.
         if source !== tab, source.commits == 0, source.downloadsEnded.count > before, tab.workspace.tabs.contains(where: { $0 === source }) {
-            let only = popups.count == 1
-            closeTab(source)
             // Its "popup opened as tab N" would name a tab that's gone.
-            if only { tab.events.removeAll { $0.hasPrefix("popup opened as tab ") } }
+            let opened = tab.workspace.tabs.firstIndex { $0 === source }.map { "popup opened as tab \($0): " }
+            closeTab(source)
+            if let opened { for each in [tab] + popups { each.events.removeAll { $0.hasPrefix(opened) } } }
         }
         guard let result = source.downloadsEnded.dropFirst(before).first else { throw Failure("the download did not finish within 2 minutes") }
         return try result.get()
