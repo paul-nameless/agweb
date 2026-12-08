@@ -1648,7 +1648,7 @@ final class Browser {
             throw error
         }
         // The first check runs before any sleep: an agent expecting new text usually matched old text.
-        if waited < 0.1 {
+        if waited == 0 {
             if let arg, options["gone"] != nil {
                 return ("already true when wait started: nothing visible matches \(arg). If it was on screen, the selector is off (text=\"...\" is the element's whole text)", tab)
             }
@@ -1751,15 +1751,18 @@ final class Browser {
     }
 
     /// Checks every 100 ms until `check` holds; the seconds it took.
+    /// Returns the seconds waited, 0 when the first check passed: that check alone can take a few tenths of a second
+    /// on a busy Mac, and a time read as "already true" on its own failed the selftest now and then.
     private func poll(_ timeout: Double, _ what: String, in workspace: Workspace, _ check: () async throws -> Bool) async throws -> Double {
         let start = ProcessInfo.processInfo.systemUptime
         var ambiguousSince: Double?
+        var first = true
         while true {
             // A navigation in progress makes page scripts fail; that is "not yet". A bad selector or a ref from an
             // old page never will be, and several matches fail once they outlast a re-render (an old and a new
             // dialog during a fade).
             do {
-                if try await check() { break }
+                if try await check() { if first { return 0 }; break }
                 ambiguousSince = nil
             } catch let error as Failure where error.description.contains("invalid selector") || error.description.contains("take a new snapshot")
                         || error.description.contains("was closed") {
@@ -1771,6 +1774,7 @@ final class Browser {
             } catch {
                 ambiguousSince = nil
             }
+            first = false
             // Only once it has to wait: a target already there still gets its click while a close is queued.
             try checkStop(workspace)
             if ProcessInfo.processInfo.systemUptime - start > timeout { throw Failure("timed out after \(timeout < 10 ? String(format: "%.1f", timeout) : String(Int(timeout))) s waiting for \(what)") }
