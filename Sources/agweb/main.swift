@@ -324,7 +324,11 @@ func secret(command: String?, file: String?) -> String {
         if cut { process.terminate() }
         process.waitUntilExit()
         guard cut || process.terminationReason == .exit && process.terminationStatus == 0 else {
-            fail(process.terminationReason == .exit ? "--secret-cmd exited with status \(process.terminationStatus)" : "--secret-cmd was killed")
+            // 127 is the shell's "command not found": it searched this process's PATH, which an agent's shell may set
+            // differently from the person's (pass in /opt/homebrew/bin).
+            fail(process.terminationReason != .exit ? "--secret-cmd was killed"
+                 : process.terminationStatus == 127 ? "--secret-cmd exited with status 127, command not found: it runs with /bin/sh and this shell's PATH; give the command's full path (command -v pass)"
+                 : "--secret-cmd exited with status \(process.terminationStatus)")
         }
     }
     guard data.prefix(limit).contains(UInt8(ascii: "\n")) || data.count <= limit else { fail("the secret is over \(limit) bytes") }

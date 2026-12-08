@@ -190,6 +190,7 @@ out=$("$agweb" -w alpha fill '#q' --secret-cmd 'echo leaked; exit 3' 2>&1) && fa
 printf '%s' "$out" | grep -q "exited with status 3" || fail "a failing --secret-cmd did not say so: $out"
 printf '%s' "$out" | grep -q leaked && fail "a failing --secret-cmd printed what the command printed"
 fails "cannot read" -w alpha fill '#q' --secret-file "$dir/nope.txt"
+fails "status 127, command not found" -w alpha fill '#q' --secret-cmd agweb-no-such-command
 fails "the secret is empty" -w alpha fill '#q' --secret-cmd true
 fails "over 4096 bytes" -w alpha fill '#q' --secret-cmd 'cat /dev/zero'
 fails "over 4096 bytes" -w alpha fill '#q' --secret-file /dev/zero
