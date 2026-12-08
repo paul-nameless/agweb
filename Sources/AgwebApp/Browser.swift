@@ -908,7 +908,8 @@ final class Browser {
             tab.commandStart = Date().timeIntervalSince1970 * 1000
         }
         // After the wait, so the element is there; a --js click and an upload act on it too.
-        for target in targets { try await checkStillShown(tab, target, request.command) }
+        // A ref as a container counts too: a list refilling the row the agent scoped to is the same refill.
+        for target in targets { try await checkStillShown(tab, PageScripts.scopeRef(target) ?? target, request.command) }
         // The page changed since the agent's snapshot (a goto, a reload, a redirect of its own): this action's Changes
         // start from the page as it is now, not from the old one, which would read as this action navigating.
         // Only for the agent's own goto, reload or history step: a page that moved on by itself after the last action

@@ -156,5 +156,5 @@ private let page = """
     #expect(PageScripts.scopeRef(" e3>>input") == "e3")
     #expect(PageScripts.scopeRef("e12") == nil)
     #expect(PageScripts.scopeRef("#op >> e12") == nil)
-    #expect(PageScripts.scopeRef("e12 >> nth=0") == "e12")
+    #expect(PageScripts.scopeRef("e12 >> nth=0") == nil)
 }

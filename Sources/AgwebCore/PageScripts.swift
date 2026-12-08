@@ -4,7 +4,7 @@
 public enum PageScripts {
     /// The ref a scoped target starts from (`e12 >> role=textbox`), which decides the frame it runs in.
     public static func scopeRef(_ target: String) -> String? {
-        guard let range = target.range(of: #"^\s*e\d+\s*>>"#, options: .regularExpression) else { return nil }
+        guard let range = target.range(of: #"^\s*e\d+\s*>>(?!\s*nth=)"#, options: .regularExpression) else { return nil }
         return target[range].filter { $0 == "e" || $0.isNumber }
     }
 
@@ -185,12 +185,16 @@ public enum PageScripts {
     // Split at each >> outside quotes; an unquoted text= takes the rest, as text=Home >> Products always meant.
     const parts = (target) => {
       const out = [];
-      let start = 0, quote = null;
+      let start = 0, quote = null, depth = 0;
       for (let i = 0; i < target.length; i++) {
         const c = target[i];
         if (quote) { if (c === quote) quote = null; continue; }
-        if (c === '"' || c === "'") { quote = c; continue; }
-        if (c !== '>' || target[i + 1] !== '>') continue;
+        // A quote opens a value only after = (an apostrophe in [name=Don't] is a letter), and >> inside brackets is
+        // part of a name (role=link[name=Next >>]).
+        if ((c === '"' || c === "'") && /=\\s*$/.test(target.slice(start, i))) { quote = c; continue; }
+        if (c === '[') depth++;
+        if (c === ']') depth = Math.max(0, depth - 1);
+        if (depth || c !== '>' || target[i + 1] !== '>') continue;
         out.push(target.slice(start, i).trim());
         start = i + 2;
         i++;
@@ -229,7 +233,14 @@ public enum PageScripts {
       const [outer, inner] = steps;
       if (/^e\\d+$/.test(inner.part)) throw syntax(`${target}: ${inner.part} is one element already; use it alone, or as the container`);
       if (/^e\\d+$/.test(outer.part) && outer.nth !== undefined) throw syntax(`${target}: ${outer.part} is one element already; drop its nth`);
-      const box = outer.nth === undefined ? findOne(outer.part) : several(outer.part, outer.nth, target);
+      let box;
+      try {
+        box = outer.nth === undefined ? findOne(outer.part) : several(outer.part, outer.nth, target);
+      } catch (e) {
+        // A container's nth goes right after it: one at the end is the target's.
+        e.message = e.message.replace(/add >> nth=(0|N as listed)$/, (_, n) => `add >> nth=${n === '0' ? 0 : 'N'} right after it: ${outer.part} >> nth=${n === '0' ? 0 : 'N'} >> ${inner.part}`);
+        throw e;
+      }
       let roots;
       if (box.tagName === 'IFRAME' || box.tagName === 'FRAME') {
         let doc = null; try { doc = box.contentDocument; } catch {}
