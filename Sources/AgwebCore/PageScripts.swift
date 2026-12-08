@@ -144,7 +144,8 @@ public enum PageScripts {
           && (filters.level === undefined || levelOf(el) === +filters.level));
         // Not for an empty name (an unset shell variable), nor a name a snapshot cut at 120 characters: it is only the
         // start of one, and could equal another element's whole name.
-        const whole = !name || substring || (filters.name.length === 120 && filters.name.endsWith('…')) ? null : name.replace(/\\s+/g, ' ').trim();
+        const given = filters.name?.replace(/\\s+/g, ' ').trim().toLowerCase();
+        const whole = !given || substring || (filters.name.length === 120 && filters.name.endsWith('…')) ? null : given;
         out.exact = whole === null ? [] : out.filter(el => nameOf(el).replace(/\\s+/g, ' ').trim().toLowerCase() === whole);
         return out;
       }
