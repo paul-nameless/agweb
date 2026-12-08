@@ -1752,11 +1752,12 @@ final class Browser {
         try checkStop(tab.workspace)
         // It would end at once, the person never asked: 4 of 6 logged `ask --url` returned in under 60 ms so. Not on a
         // Basic login's 401 page, which sits at the address the login leads to. A check that fails is "not yet", as in
-        // poll (a page mid-navigation), unless it never will hold.
+        // poll (a page mid-navigation), unless it never will hold or matches several (shown to nobody first).
         if let condition, tab.authWall == nil {
             let holds: Bool
             do { holds = try await condition.check() } catch let error as Failure where error.description.contains("invalid selector")
-                || error.description.contains("take a new snapshot") || error.description.contains("was closed") { throw error } catch { holds = false }
+                || error.description.contains("take a new snapshot") || error.description.contains("was closed")
+                || error.description.contains("Be more specific") { throw error } catch { holds = false }
             if holds {
                 throw Failure("already true: \(condition.what) (the tab is at \(tab.webView.url?.absoluteString ?? "no page")), so the person would have "
                               + "nothing to do; ask for what their action changes, or give no condition and they click Done")
