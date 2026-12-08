@@ -287,11 +287,26 @@ final class Workspace: Identifiable {
         controller.addScriptMessageHandler(Passkeys.shared, contentWorld: .page, name: Passkeys.handlerName)
     }
 
-    /// User scripts apply to the next load; live pages get the new routes directly. A reopened tab with saved
-    /// sessionStorage has a controller of its own, carrying the same scripts plus its own values.
+    private var setRoutes: String {
+        "window.__agwebRoutes = " + String(decoding: (try? JSONEncoder().encode(routes)) ?? Data("[]".utf8), as: UTF8.self) + ";"
+    }
+
+    /// Live pages get the routes `installScripts` gives the next load, in every frame: each frame's hook reads its own
+    /// window's list, and a route set while a page with iframes was open didn't reach them. Awaited, so a fetch the
+    /// agent's next command starts already sees them.
+    func applyRoutes() async {
+        // A tab not loaded yet gets them from the user script; running a script would start its web process.
+        for tab in tabs where tab.pendingURL == nil && !tab.unloaded {
+            for frame in [nil] + (await tab.subframes()).map(Optional.some) {
+                _ = try? await tab.webView.evaluateJavaScript(setRoutes + "0", in: frame, contentWorld: .page)
+            }
+        }
+    }
+
+    /// User scripts apply to the next load; `applyRoutes` updates live pages. A reopened tab with saved sessionStorage
+    /// has a controller of its own, carrying the same scripts plus its own values.
     func installScripts() {
-        let routesJSON = String(decoding: (try? JSONEncoder().encode(routes)) ?? Data("[]".utf8), as: UTF8.self)
-        let setRoutes = "window.__agwebRoutes = \(routesJSON);"
+        let setRoutes = setRoutes
         var scripts = [WKUserScript(source: PageScripts.consoleHook, injectionTime: .atDocumentStart, forMainFrameOnly: false),
                        WKUserScript(source: setRoutes + PageScripts.networkHook, injectionTime: .atDocumentStart, forMainFrameOnly: false),
                        WKUserScript(source: PageScripts.clipboardHook, injectionTime: .atDocumentStart, forMainFrameOnly: false)]
@@ -318,8 +333,6 @@ final class Workspace: Identifiable {
                                                injectionTime: .atDocumentStart, forMainFrameOnly: true))
             }
         }
-        // A tab not loaded yet gets them from the user script; running a script would start its web process.
-        for tab in tabs where tab.pendingURL == nil && !tab.unloaded { tab.webView.evaluateJavaScript(setRoutes) }
     }
 
     /// `lazy`: no web process until the first load, for a reopened tab whose page loads only when used. Not for a tab

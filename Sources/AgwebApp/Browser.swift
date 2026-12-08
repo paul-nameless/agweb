@@ -817,6 +817,7 @@ final class Browser {
             route.contentType = options["content-type"]
             route.headers = try headers(options)
             workspace.routes = workspace.routes.filter { $0.pattern != route.pattern } + [route]
+            await workspace.applyRoutes()
             return routeList(workspace, after: "fetch and XHR calls matching \(route.pattern) get \(route.status ?? 200)")
         case "route-list":
             return routeList(workspace)
@@ -859,6 +860,7 @@ final class Browser {
         case "unroute":
             let before = workspace.routes.count
             workspace.routes = args.first.map { pattern in workspace.routes.filter { $0.pattern != pattern } } ?? []
+            await workspace.applyRoutes()
             return routeList(workspace, after: "removed \(before - workspace.routes.count) routes")
         case "cookie-list", "cookie-get", "cookie-set", "cookie-delete", "cookie-clear":
             return [.bare(try await cookies(request, in: workspace))]

@@ -573,7 +573,11 @@ sleep 0.5
 check '^{"mocked":true}$' -w net --raw eval 'api'
 check '=> 418 (routed)' -w net requests --filter 'api$'
 check '\[418,"{\\"mocked\\":true}","1"\]' -w net eval "() => new Promise(r => { const x = new XMLHttpRequest(); x.open('GET', '/index.html?api'); x.onload = () => r([x.status, x.responseText, x.getResponseHeader('x-test')]); x.send() })"
+# A route set or removed on a live page reaches its iframes too: each frame's hook reads its own list.
+inner=$("$agweb" -w net snapshot | sed -n 's/.*button "Inner button" \[ref=\(e[0-9]*\)\].*/\1/p')
+check '^418$' -w net --raw eval "async () => (await fetch('/index.html?api')).status" "${inner:-e0}"
 check "removed 1 routes" -w net unroute
+check '^200$' -w net --raw eval "async () => (await fetch('/index.html?api')).status" "${inner:-e0}"
 check "no routes" -w net route-list
 check "frame.html" -w net requests --static
 check "api" -w net requests --clear
