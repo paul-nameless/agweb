@@ -163,9 +163,17 @@ public enum Snapshot {
         // the line numbers agree). Anything else keeps Foundation's full case folding: strasse finds Straße, οδος ΟΔΟΣ.
         let ascii = query.allSatisfy(\.isASCII), needle = query.lowercased()
         let lowered = ascii ? Output.lines(tree.lowercased()) : []
-        let matching = lines.indices.filter { index in
+        let hits = lines.indices.filter { index in
             ascii && lines[index].utf8.allSatisfy({ $0 < 128 }) ? lowered[index].contains(needle)
                 : lines[index].range(of: query, options: .caseInsensitive) != nil
+        }
+        // A cut cell or link whose own text line, right below it, matches too counts once, as that line: it holds the
+        // text whole, and the cell's line still shows as its context.
+        let hit = Set(hits)
+        let matching = hits.filter { index in
+            let next = index + 1
+            return !(next < lines.count && hit.contains(next) && depth(lines[next]) > depth(lines[index])
+                     && lines[next].drop(while: { $0 == " " }).hasPrefix("- text: "))
         }
         guard !matching.isEmpty else { return nil }
         let shown = matching.prefix(Swift.max(max, 1)), wanted = Set(shown)
@@ -186,8 +194,82 @@ public enum Snapshot {
                 k += 1
             }
         }
-        var out = keep.sorted().map { String(lines[$0]) }
+        // The tree holds whole texts, so a phrase deep in a long paragraph is found: a match prints whole up to 1000
+        // characters, a longer one around the match; the lines that place it are cut at 120, as a snapshot's are.
+        var out = keep.sorted().map { wanted.contains($0) ? window(lines[$0], query) : cut(lines[$0], to: 120) }
         if matching.count > max { out.append("- (\(matching.count - max) more; --max-results to see them)") }
         return (out.joined(separator: "\n"), matching.count)
+    }
+
+    /// Each quoted text in the line (a name, a text, a value) cut to `limit` characters, ending in "…" as the page
+    /// script cuts a snapshot's.
+    static func cut(_ line: Substring, to limit: Int) -> String {
+        mapQuoted(line, limit: limit) { text in text.count > limit ? (String(text.prefix(limit - 1)) + "…", nil) : nil }
+    }
+
+    /// A matched line: each quoted text over 1000 characters shows the 1000 around the query's first match in it (or
+    /// its start), with where that sits in the whole: `(characters 4501–5500 of 52000; 3 more matches in it)`.
+    static func window(_ line: Substring, _ query: String, size: Int = 1000) -> String {
+        mapQuoted(line, limit: size) { text in
+            guard text.count > size else { return nil }
+            let match = text.range(of: query, options: .caseInsensitive)
+            let at = match.map { text.distance(from: text.startIndex, to: $0.lowerBound) } ?? 0
+            let length = match.map { text.distance(from: $0.lowerBound, to: $0.upperBound) } ?? 0
+            let end = min(text.count, Swift.max(at + length + (size - length) / 2, size))
+            let start = Swift.max(0, end - size)
+            let from = text.index(text.startIndex, offsetBy: start), to = text.index(text.startIndex, offsetBy: end)
+            var more = 0
+            if let match, !query.isEmpty {
+                var rest = match.upperBound
+                while let next = text.range(of: query, options: .caseInsensitive, range: rest..<text.endIndex) {
+                    if next.lowerBound >= to || next.upperBound <= from { more += 1 }
+                    rest = next.upperBound
+                }
+            }
+            let shown = (start > 0 ? "…" : "") + text[from..<to] + (end < text.count ? "…" : "")
+            return (shown, "(characters \(start + 1)–\(end) of \(text.count)" + (more > 0 ? "; \(more) more match\(more == 1 ? "" : "es") in it" : "") + ")")
+        }
+    }
+
+    /// JSON.stringify's way: "/" stays as it is.
+    private static let quoter = { let encoder = JSONEncoder(); encoder.outputFormatting = .withoutEscapingSlashes; return encoder }()
+
+    /// The line with each JSON-quoted text replaced by `change`'s answer (nil keeps it); the notes it gives go at the
+    /// line's end, after its ref, which `refLabel` reads right after the name. `limit`: a quoted text of that many
+    /// bytes or fewer is left alone undecoded (it has no more characters than
+    /// bytes). Scanned by bytes, as `refLabel`: a quote followed by a combining mark is one Character.
+    private static func mapQuoted(_ line: Substring, limit: Int, _ change: (String) -> (String, String?)?) -> String {
+        let bytes = line.utf8
+        let quote = UInt8(ascii: "\""), backslash = UInt8(ascii: "\\")
+        var out = "", notes: [String] = [], i = bytes.startIndex
+        while let open = bytes[i...].firstIndex(of: quote) {
+            out += line[i..<open]
+            // To the closing quote, past escaped ones.
+            var k = bytes.index(after: open), escaped = false
+            while k < bytes.endIndex, escaped || bytes[k] != quote { escaped = !escaped && bytes[k] == backslash; k = bytes.index(after: k) }
+            guard k < bytes.endIndex else { out += line[open...]; return out + notes.joined() }
+            let after = bytes.index(after: k)
+            let quoted = line[open..<after]
+            i = after
+            guard bytes.distance(from: open, to: after) - 2 > limit else {
+                out += quoted
+                continue
+            }
+            // A text JSONDecoder refuses (a lone surrogate, from a page's slice through an emoji) is cut as it stands,
+            // escapes and all, rather than printed whole.
+            guard let text = try? JSONDecoder().decode(String.self, from: Data(quoted.utf8)) else {
+                var raw = quoted.dropFirst().dropLast().prefix(Swift.max(limit, 120))
+                while raw.hasSuffix("\\") { raw = raw.dropLast() }
+                out += "\"" + raw + "…\""
+                continue
+            }
+            guard let (shown, note) = change(text), let encoded = try? quoter.encode(shown), let json = String(data: encoded, encoding: .utf8) else {
+                out += quoted
+                continue
+            }
+            out += json
+            if let note { notes.append(" " + note) }
+        }
+        return out + line[i...] + notes.joined()
     }
 }

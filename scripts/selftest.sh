@@ -873,6 +873,11 @@ check 'button "Play"' -w tabs3 click "$play"
 fails "missing <target>" -w tabs3 click
 fails "boom" -w tabs3 eval '() => { throw new Error("boom") }'
 fails "is not a field" -w tabs3 fill '#b' x
+# find reaches a phrase past a paragraph's first 120 characters, and prints the paragraph whole.
+check "Page" -w tabs3 eval "() => { const p = document.createElement('p'); p.textContent = 'lorem ipsum '.repeat(30) + 'the AI Provider clause'; document.body.append(p) }"
+check 'text: "lorem ipsum.*the AI Provider clause"' -w tabs3 find "AI Provider"
+check "Page" -w tabs3 eval "() => { const t = document.createElement('table'); t.innerHTML = '<tr><td>' + 'dolor sit '.repeat(30) + 'the Data Processor clause</td></tr>'; document.body.append(t) }"
+check 'text: "dolor sit.*the Data Processor clause"' -w tabs3 find "Data Processor"
 # A slow page: goto's --timeout sets how long it waits, and the error says how to wait for the rest.
 fails "timed out after 0.5 s waiting for the page to load; it may still be loading: wait --load" -w tabs3 goto "$u?delay=2000" --timeout=500
 check "the page to load" -w tabs3 wait --load --timeout=10000

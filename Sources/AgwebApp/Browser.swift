@@ -972,7 +972,11 @@ final class Browser {
             guard let max = Int(options["max-results"] ?? "20"), max > 0 else { throw Failure("--max-results is a number above 0") }
             // The whole page, not the snapshot's first 2000 lines; --filename (the CLI writes the file) keeps every match.
             let toFile = options["whole"] != nil
-            let tree = try await snapshotTree(tab, "", whole: true).tree
+            // Hidden before find cuts it: a secret across a cut would show its first half.
+            let whole = try await snapshotTree(tab, "", whole: true, full: true).tree
+            var tree = secrets.isEmpty ? whole : Self.hide(secrets, in: whole)
+            // hide's replacements may hand back an NSString-backed one, which every later pass walks slowly.
+            tree.makeContiguousUTF8()
             guard let found = Snapshot.find(query, in: tree, max: toFile ? .max : max) else {
                 throw Failure("nothing on the page matches \(query.debugDescription)")
             }
@@ -1797,8 +1801,10 @@ final class Browser {
     /// e10's element and made it "Create a new CCR"; the click created a record). Checked once, before the action:
     /// its own lookups after (the pointer's hover can relabel "Following" to "Unfollow"), waits and reads don't.
     private func checkStillShown(_ tab: Tab, _ target: String, _ command: String) async throws {
-        guard let read = tab.readLabels[target], let now = try await shownLabel(tab, target) else { return }
-        guard read.contains(where: { Snapshot.sameControl(Substring($0), Substring(now)) }) else {
+        guard let read = tab.readLabels[target], let shown = try await shownLabel(tab, target) else { return }
+        // As find printed it, secrets hidden; a snapshot's labels come unhidden, and hiding them again changes nothing.
+        let now = secrets.isEmpty ? shown : Self.hide(secrets, in: shown)
+        guard read.contains(where: { Snapshot.sameControl(Substring(secrets.isEmpty ? $0 : Self.hide(secrets, in: $0)), Substring(now)) }) else {
             throw Failure("\(target) was \(read[0]) and is \(now) now: the page put another control in its place; read it again (snapshot \(target), or a whole snapshot) before acting on it")
         }
         // The agent's own action may change it (a toggle's Play to Pause): what it shows now and right after the action
@@ -1839,9 +1845,10 @@ final class Browser {
     }
 
     /// The page tree, and the document it came from; new elements number on from the workspace's last ref.
-    private func snapshotTree(_ tab: Tab, _ target: String, whole: Bool = false) async throws -> (doc: String, tree: String) {
+    /// `full`: texts whole rather than cut at 120 characters, for find to search and cut itself.
+    private func snapshotTree(_ tab: Tab, _ target: String, whole: Bool = false, full: Bool = false) async throws -> (doc: String, tree: String) {
         var handles: [[Int]: WKFrameInfo]?
-        let snapshot = try await snapshotTree(tab, target, in: tab.frameRefs[target], handles: &handles, limit: whole ? 0 : PageScripts.maxSnapshotLines)
+        let snapshot = try await snapshotTree(tab, target, in: tab.frameRefs[target], handles: &handles, limit: whole ? 0 : PageScripts.maxSnapshotLines, full: full)
         if tab.refLabels.count > 20_000 { tab.refLabels.removeAll() }
         // Role and name only: a value may be what the agent typed. Hidden before it is cut, or a secret across the cut
         // would show its first half; hide is slow, so only when there are secrets.
@@ -1855,9 +1862,9 @@ final class Browser {
     /// One frame's tree with each cross-origin frame in it put in under its iframe, one after another so refs stay
     /// unique. `handles`: the frames below the page by path, looked up once, when the first one shows.
     /// `path`: where the frame should be; one that moved since (an iframe added above it) is left out, not misplaced.
-    private func snapshotTree(_ tab: Tab, _ target: String, in frame: Frame?, handles: inout [[Int]: WKFrameInfo]?, path: [Int]? = nil, limit: Int) async throws -> (doc: String, tree: String) {
+    private func snapshotTree(_ tab: Tab, _ target: String, in frame: Frame?, handles: inout [[Int]: WKFrameInfo]?, path: [Int]? = nil, limit: Int, full: Bool = false) async throws -> (doc: String, tree: String) {
         // A frame that never answers (mid-navigation) costs at most a few seconds; it then stays an empty iframe.
-        let reply = try await tab.call(PageScripts.snapshot, ["target": target, "limit": limit], frame: frame, timeout: frame == nil ? 30 : 5)
+        let reply = try await tab.call(PageScripts.snapshot, ["target": target, "limit": limit, "full": full], frame: frame, timeout: frame == nil ? 30 : 5)
         // JSONDecoder, not JSONSerialization: that hands back an NSString, which Swift walks character by character
         // through the bridge, so every split and search of a big tree crawled (a 165,000-line tree, a second a pass).
         let parsed = try JSONDecoder().decode(SnapshotReply.self, from: Data(reply.utf8))
@@ -1887,7 +1894,7 @@ final class Browser {
             }
             // A frame that doesn't answer (still loading, or gone) stays an empty iframe, as before.
             guard let path = frames[index].path, let info = handles?[path],
-                  let inner = try? await snapshotTree(tab, "", in: Frame(info: info, parent: frame, element: frames[index].ref), handles: &handles, path: path, limit: limit).tree,
+                  let inner = try? await snapshotTree(tab, "", in: Frame(info: info, parent: frame, element: frames[index].ref), handles: &handles, path: path, limit: limit, full: full).tree,
                   !inner.isEmpty else { continue }
             lines += inner.split(separator: "\n").map { String(indent + $0) }
         }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 import AgwebCore
 
@@ -119,4 +120,33 @@ private let page = """
     #expect(!Snapshot.sameControl(#"button "Go""#, #"button "Category""#))
     #expect(!Snapshot.sameControl(#"button "Back to list""#, #"button "Add to cart""#))
     #expect(Snapshot.sameControl(#"button "Follow""#, #"button "Unfollow""#))
+}
+
+@Test func findShowsAMatchedLineWholeOrAroundTheMatchAndCutsItsContext() throws {
+    let long = String(repeating: "lorem ipsum ", count: 400) + "the AI Provider clause" + String(repeating: " dolor sit", count: 300)
+    let section = "a section heading that runs on and on " + String(repeating: "x", count: 200)
+    let page = "- region \(try String(decoding: JSONEncoder().encode(section), as: UTF8.self)) [ref=e1]:\n  - text: \(try String(decoding: JSONEncoder().encode(long), as: UTF8.self))\n  - text: \"short https://a.b/c\""
+    let found = try #require(Snapshot.find("ai provider", in: page, max: 20))
+    let lines = found.tree.split(separator: "\n")
+    // The line that places it: cut at 120, as a snapshot's.
+    #expect(lines[0].contains("…\" [ref=e1]"))
+    #expect(lines[0].count < 160)
+    // The match: 1000 characters around it, and where they sit.
+    #expect(lines[1].contains("the AI Provider clause"))
+    #expect(lines[1].contains("of \(long.count))"))
+    #expect(lines[1].count < 1100)
+    // The note follows the ref, so the line's ref still reads.
+    let link = "- link \(try String(decoding: JSONEncoder().encode(long), as: UTF8.self)) [ref=e9]"
+    let windowed = try #require(Snapshot.find("ai provider", in: link, max: 20)).tree
+    #expect(windowed.hasSuffix(" of \(long.count))"))
+    #expect(Snapshot.refLabel(Substring(windowed))?.ref == "e9")
+    // A short line keeps its slashes and stays as it was.
+    #expect(Snapshot.find("short", in: page, max: 20)?.tree.contains("\"short https://a.b/c\"") == true)
+}
+
+@Test func findCountsACutCellAndItsTextOnce() throws {
+    let page = "- cell \"dolor sit amet…\" [ref=e1]:\n  - text: \"dolor sit amet and the rest of it\""
+    let found = try #require(Snapshot.find("dolor", in: page, max: 20))
+    #expect(found.matches == 1)
+    #expect(found.tree.contains("[ref=e1]") && found.tree.contains("and the rest of it"))
 }

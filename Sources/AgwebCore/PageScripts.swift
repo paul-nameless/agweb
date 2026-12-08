@@ -268,7 +268,9 @@ public enum PageScripts {
     };
     const visit = (node, depth) => {
       if (node.nodeType === Node.TEXT_NODE) {
-        const text = clean(node.textContent);
+        // find takes a text whole (`full`) and cuts what it prints. Only texts: a name read from content (a cell, a
+        // card, a layout table's td) can hold a whole page, at every level it nests.
+        const text = full ? node.textContent.replace(/\\s+/g, ' ').trim() : clean(node.textContent);
         if (text) emit(`${'  '.repeat(depth)}- text: ${JSON.stringify(text)}`);
         return;
       }
@@ -313,7 +315,12 @@ public enum PageScripts {
           emit(`${'  '.repeat(depth + 1)}- option ${JSON.stringify(clean(option.label))}${option.selected ? ' [selected]' : ''}`);
         }
       } else {
-        walk(node, depth + 1, leaf.has(role));
+        // For find, a leaf named by its content and cut there (a long cell, link or heading: 119 characters and …)
+        // shows its texts too, whole: its name is the only place they are otherwise, and a phrase past its first 120
+        // characters must be found. Never a field or an editor: their texts are what was typed, secrets included.
+        const cutContent = full && name.length === 120 && name.endsWith('…') && fromContent.has(role)
+          && !['INPUT', 'TEXTAREA', 'SELECT'].includes(node.tagName) && !node.isContentEditable;
+        walk(node, depth + 1, leaf.has(role) && !cutContent);
       }
     };
     // A cross-origin frame (Stripe's has role=presentation) shows as a marker line the app replaces with the frame's

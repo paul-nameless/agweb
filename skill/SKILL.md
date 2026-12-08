@@ -100,7 +100,7 @@ agweb -w t --json eval "document.title" # {ok, result, page} for scripts
 agweb -w t find "Invoice" # the whole page's lines holding the text, with refs, the lines above them and up to 10 after; --filename saves every match
 ```
 
-`--raw` prints just the answer; Events and notes go to stderr. A snapshot prints at most 2000 lines and `markdown` 50 KB: `--filename=page.md` saves all of either, to grep or read in parts. `markdown` shortens images inlined as base64 to `![alt](<data:image/png… 4 KB cut>)`: to see one, `screenshot` its ref. `js` is `eval`, for sandboxes that refuse the word.
+`--raw` prints just the answer; Events and notes go to stderr. A snapshot cuts each text at 120 characters (`…`); `find` searches a paragraph's whole text and prints a matched one whole, or the 1000 characters around the match (a long cell's or link's text too, below its cut name). A snapshot prints at most 2000 lines and `markdown` 50 KB: `--filename=page.md` saves all of either, to grep or read in parts. `markdown` shortens images inlined as base64 to `![alt](<data:image/png… 4 KB cut>)`: to see one, `screenshot` its ref. `js` is `eval`, for sandboxes that refuse the word.
 
 **Dropdowns and custom selects.**
 
