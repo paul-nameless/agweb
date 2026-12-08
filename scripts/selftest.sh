@@ -287,6 +287,12 @@ printf '<!doctype html><body style="margin:0"><div style="height:100vh;max-heigh
 check "Page" -w out goto "http://127.0.0.1:$port/capped.html"
 check "box that doesn't grow with the window" -w out screenshot --full-page --filename="$dir/capped.png"
 [ "$(height "$dir/capped.png")" -eq 1200 ] || fail "screenshot --full-page of a capped app shell has a blank band"
+# A lazy iframe below the fold loads only once the view grows to show it: the shot waits for it and what it draws.
+printf '<!doctype html><div style="height:3000px">spacer</div><iframe loading="lazy" style="width:300px;height:200px;border:0" srcdoc="<body style=margin:0><script>setTimeout(() => document.body.style.background = %s, 50)</script>"></iframe>' "'#f00'" > "$dir/lazy.html"
+check "Page" -w out goto "http://127.0.0.1:$port/lazy.html"
+check "Screenshot" -w out screenshot --full-page --filename="$dir/lazy.png"
+sips -c 100 100 --cropOffset 3050 50 -s format bmp "$dir/lazy.png" --out "$dir/lazy.bmp" >/dev/null 2>&1
+/usr/bin/python3 -c "import sys; d = open(sys.argv[1], 'rb').read(); o = int.from_bytes(d[10:14], 'little'); b, g, r = d[o:o + 3]; sys.exit(0 if r > 200 and g < 60 else 1)" "$dir/lazy.bmp" || fail "screenshot --full-page shows a lazy iframe below the fold blank"
 "$agweb" -w out close >/dev/null 2>&1
 }
 lanes="$lanes out"

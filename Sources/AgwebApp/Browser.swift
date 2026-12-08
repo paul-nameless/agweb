@@ -1592,8 +1592,10 @@ final class Browser {
                 }
             }
             let cut = max(0, page - height) + (left > 1 ? left : 0)
+            let loading = Int(try await tab.call(PageScripts.shotLazy, timeout: 5)) ?? 0
             let note = left > 1 && height < cap ? "the page scrolls inside a box that doesn't grow with the window, and \(Int(left)) px of it don't show: markdown reads them"
-                : height >= cap && cut > 1 ? "a screenshot stops at 16384 px: \(Int(cut)) px more of the page don't show" : nil
+                : height >= cap && cut > 1 ? "a screenshot stops at 16384 px: \(Int(cut)) px more of the page don't show"
+                : loading > 0 ? "\(loading) lazy frame\(loading == 1 ? "" : "s") or image\(loading == 1 ? "" : "s") below the fold hadn't loaded after 2 s and may show blank" : nil
             return (try await shot(CGRect(x: 0, y: 0, width: view.width, height: height)), note)
         }
         func restore() async {

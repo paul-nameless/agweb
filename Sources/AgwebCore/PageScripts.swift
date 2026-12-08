@@ -629,9 +629,34 @@ public enum PageScripts {
       if (!['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY)) continue;
       if (el.clientWidth * el.clientHeight > area) { area = el.clientWidth * el.clientHeight; scroller = el; }
     }
-    globalThis.agwebShot = { scrolled, scroller };
+    // Lazy frames and images the page never brought near the viewport load only once the view grows to show them, so
+    // the shot waits for them (shotLazy). A frame of this origin says whether it has loaded (its first document is
+    // about:blank); another origin's is taken as not yet when it lies below what was ever shown.
+    const lazy = [];
+    for (const el of document.querySelectorAll('iframe[loading="lazy" i], img[loading="lazy" i]')) {
+      if (el.tagName === 'IMG') { if (el.complete) continue; }
+      else {
+        let doc = null; try { doc = el.contentDocument; } catch {}
+        if (doc ? doc.URL !== 'about:blank' : el.getBoundingClientRect().top < innerHeight) continue;
+      }
+      const item = { done: false };
+      item.loaded = new Promise(r => { const end = () => { item.done = true; r(); }; el.addEventListener('load', end, { once: true }); el.addEventListener('error', end, { once: true }); });
+      lazy.push(item);
+    }
+    globalThis.agwebShot = { scrolled, scroller, lazy };
     scrollTo({ left: 0, top: 0, behavior: 'instant' });
     return JSON.stringify({ page, hidden: scroller ? scroller.scrollHeight - scroller.clientHeight : 0, scrollerHeight: scroller?.clientHeight ?? 0 });
+    """
+
+    /// After the view grew to the page's height: waits up to 2 s for the lazy frames and images `shotStart` found, then a
+    /// moment for what their scripts draw; the number still loading.
+    public static let shotLazy = """
+    const lazy = globalThis.agwebShot?.lazy ?? [];
+    if (!lazy.length) return '0';
+    await Promise.race([Promise.all(lazy.map(l => l.loaded)), new Promise(r => setTimeout(r, 2000))]);
+    await new Promise(r => setTimeout(r, 300));
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    return String(lazy.filter(l => !l.done).length);
     """
 
     /// After the view grew: how much of the scroller `shotStart` found is still hidden, and the height the document's
