@@ -993,10 +993,13 @@ public enum PageScripts {
       const end = (e) => { window.__agwebPending = Math.max(0, window.__agwebPending - 1); inflight.delete(e); };
       const post = (m) => { try { window.webkit.messageHandlers.agwebPage.postMessage(m); } catch {} };
       const max = 65536;
-      const cut = (s) => s == null ? null : s.length > max ? s.slice(0, max) + `… (${s.length} characters)` : s;
+      // A body is kept to its first 64 KB as it was, and its whole length beside it (`<key>Length`): a note inside the
+      // body read as the data's own end.
+      const cut = (s) => s == null ? null : s.length > max ? s.slice(0, max) : s;
+      const sized = (key, s) => s != null && s.length > max ? { [key]: cut(s), [key + 'Length']: s.length } : { [key]: s ?? null };
       const textual = (type) => !type || /json|text|xml|javascript|urlencoded|graphql/i.test(type);
-      const bodyText = (b) => b == null ? null : typeof b === 'string' ? cut(b) : b instanceof URLSearchParams ? cut(b.toString())
-        : b instanceof FormData ? cut([...b].map(([k, v]) => `${k}=${typeof v === 'string' ? v : `<file ${v.name}>`}`).join('&'))
+      const bodyText = (b) => b == null ? null : typeof b === 'string' ? b : b instanceof URLSearchParams ? b.toString()
+        : b instanceof FormData ? [...b].map(([k, v]) => `${k}=${typeof v === 'string' ? v : `<file ${v.name}>`}`).join('&')
         : `<${b.constructor?.name || typeof b}>`;
       const absolute = (u) => { try { return new URL(u, location.href).href; } catch { return String(u); } };
       // Playwright globs: ** crosses slashes, * does not, ? is literal.
@@ -1009,19 +1012,19 @@ public enum PageScripts {
       window.fetch = async function (input, init = {}) {
         const req = input instanceof Request ? input : null;
         const entry = { kind: 'fetch', method: (init.method || req?.method || 'GET').toUpperCase(), url: absolute(req ? req.url : input),
-                        requestHeaders: Object.fromEntries(new Headers(init.headers || req?.headers || {})), requestBody: bodyText(init.body), start: Date.now() };
+                        requestHeaders: Object.fromEntries(new Headers(init.headers || req?.headers || {})), ...sized('requestBody', bodyText(init.body)), start: Date.now() };
         const r = route(entry.url);
         if (r) {
           const status = r.status || 200, headers = routedHeaders(r);
-          post({ ...entry, status, statusText: 'routed', responseHeaders: Object.fromEntries(headers), responseBody: cut(r.body ?? ''), routed: true });
+          post({ ...entry, status, statusText: 'routed', responseHeaders: Object.fromEntries(headers), ...sized('responseBody', r.body ?? ''), routed: true });
           return new Response(nullBody.includes(status) ? null : r.body ?? '', { status, headers });
         }
         begin(entry);
         try {
           const res = await fetch0.apply(this, arguments);
           const type = res.headers.get('content-type') || '';
-          const done = (body) => post({ ...entry, status: res.status, statusText: res.statusText, responseHeaders: Object.fromEntries(res.headers), responseBody: body, duration: Date.now() - entry.start });
-          if (textual(type)) res.clone().text().then(t => done(cut(t)), () => done(null)); else done(`<binary ${type}>`);
+          const done = (body) => post({ ...entry, status: res.status, statusText: res.statusText, responseHeaders: Object.fromEntries(res.headers), ...sized('responseBody', body), duration: Date.now() - entry.start });
+          if (textual(type)) res.clone().text().then(t => done(t), () => done(null)); else done(`<binary ${type}>`);
           return res;
         } catch (e) {
           post({ ...entry, failure: String(e) });
@@ -1049,7 +1052,7 @@ public enum PageScripts {
       X.send = function (body) {
         const entry = this.__agweb;
         if (entry) {
-          entry.requestBody = bodyText(body);
+          Object.assign(entry, sized('requestBody', bodyText(body)));
           entry.start = Date.now();
           begin(entry);
           this.addEventListener('loadend', () => {
@@ -1057,8 +1060,8 @@ public enum PageScripts {
             const { route: r, ...rest } = entry;
             const headers = Object.fromEntries(this.getAllResponseHeaders().trim().split(/[\\r\\n]+/).filter(Boolean).map(l => [l.slice(0, l.indexOf(':')).trim().toLowerCase(), l.slice(l.indexOf(':') + 1).trim()]));
             const type = this.responseType;
-            const body = type === '' || type === 'text' ? cut(this.responseText) : type === 'json' ? cut(JSON.stringify(this.response)) : `<${type}>`;
-            post({ ...rest, status: this.status, statusText: this.statusText, responseHeaders: headers, responseBody: body, duration: Date.now() - entry.start,
+            const body = type === '' || type === 'text' ? this.responseText : type === 'json' ? JSON.stringify(this.response) : `<${type}>`;
+            post({ ...rest, status: this.status, statusText: this.statusText, responseHeaders: headers, ...sized('responseBody', body), duration: Date.now() - entry.start,
                    ...(r ? { routed: true } : {}), ...(this.status === 0 ? { failure: 'network error' } : {}) });
           });
         }

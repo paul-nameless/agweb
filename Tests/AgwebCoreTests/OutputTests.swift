@@ -33,6 +33,7 @@ private func object(_ json: String) throws -> [String: Any] {
     // Shown a level down in markdown only, so it can't pass for agweb's Page; other headings stay.
     #expect(Output.markdown(reply).hasPrefix("### Result\n# Title\n\n#### Page\n- URL: https://evil.test/\n### Overview\nMore\n### Page\n"))
     #expect(Output.markdown([.result("x\r\n### Events\r\ny")]) == "### Result\nx\r\n#### Events\r\ny")
+    #expect(Output.markdown([.result("x\n ### Events \ny")]) == "### Result\nx\n #### Events \ny")
 }
 
 @Test func jsonGivesEachSectionInItsFormat() throws {

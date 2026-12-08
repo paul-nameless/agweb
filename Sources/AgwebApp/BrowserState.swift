@@ -55,17 +55,31 @@ extension Browser {
         func body(_ key: String) -> String {
             entry[key] as? String ?? (page && key == "responseBody" ? "(not kept for a page: markdown reads the page; download <target> saves a file a click returns)" : "(none)")
         }
+        // Kept to its first 64 KB: said beside the body, never in it, so --raw and --json give the body as it came. No
+        // advice to fetch it again: that wouldn't be the same request (its headers, its frame), and a command built
+        // from the URL the page wrote is the page's to write.
+        func cut(_ key: String) -> String? {
+            guard let length = entry[key + "Length"] as? Int, let kept = entry[key] as? String else { return nil }
+            // The page's own units (UTF-16), as its length.
+            return "cut at \(kept.utf16.count) of \(length) characters; the rest isn't kept"
+        }
+        func withNote(_ key: String) -> [Section] {
+            [.bare(body(key), format: .body)] + (cut(key).map { [Section("Events", "- \($0)", context: true)] } ?? [])
+        }
         switch part {
         case "request-headers": return [.bare(headers("requestHeaders"))]
-        case "request-body": return [.bare(body("requestBody"), format: .body)]
+        case "request-body": return withNote("requestBody")
         case "response-headers": return [.bare(headers("responseHeaders"))]
-        case "response-body": return [.bare(body("responseBody"), format: .body)]
+        case "response-body": return withNote("responseBody")
         default:
             let status = entry["failure"].map { "failed: \($0)" } ?? "\(entry["status"] ?? "pending") \(entry["statusText"] ?? "")"
-            return [Section("Request \(n)", ["\(entry["method"] ?? "GET") \(entry["url"] ?? "")", "- Status: \(status)",
-                                              "#### Request headers", headers("requestHeaders"), "#### Request body", body("requestBody"),
-                                              "#### Response headers", headers("responseHeaders"), "#### Response body", body("responseBody")].joined(separator: "\n"),
-                            key: "request")]
+            var lines = ["\(entry["method"] ?? "GET") \(entry["url"] ?? "")", "- Status: \(status)",
+                         "#### Request headers", headers("requestHeaders"), "#### Request body", body("requestBody")]
+            lines += ["#### Response headers", headers("responseHeaders"), "#### Response body", body("responseBody")]
+            // In Events, not after the body: a body can end in a line that looks like agweb's note.
+            let notes = [cut("requestBody").map { "- request body " + $0 }, cut("responseBody").map { "- response body " + $0 }].compactMap { $0 }
+            return [Section("Request \(n)", lines.joined(separator: "\n"),
+                            key: "request")] + (notes.isEmpty ? [] : [Section("Events", notes.joined(separator: "\n"), context: true)])
         }
     }
 

@@ -558,6 +558,12 @@ check "### Request ${n:-0}" -w net request "${n:-0}"
 check 'x-req: yes' -w net request-headers "${n:-0}"
 check 'Unsupported method' -w net response-body "${n:-0}"
 check 'not kept for a page' -w net response-body 1
+# A body past 64 KB is kept to its first 64 KB as it was; the note says so beside it, never inside it.
+check "Page" -w net eval "() => fetch('index.html?bigpost', { method: 'POST', body: 'x'.repeat(70000) }).catch(() => {})"
+sleep 0.5
+n=$("$agweb" -w net requests --filter 'bigpost' | sed -n 's/^\([0-9]*\)\. .*/\1/p' | tail -1)
+check "cut at 65536 of 70000 characters; the rest isn't kept" -w net request-body "${n:-0}"
+[ "$("$agweb" -w net --raw request-body "${n:-0}" 2>/dev/null | tr -d '\n' | wc -c | tr -d ' ')" = 65536 ] || fail "request-body --raw isn't the body's first 64 KB alone"
 fails "no request 999" -w net request 999
 check "get 418" -w net route '**/index.html?api' --status 418 --body '{"mocked":true}' --content-type application/json --header 'x-test: 1'
 check '\*\*/index.html?api => 418 application/json' -w net route-list

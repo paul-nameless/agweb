@@ -66,9 +66,13 @@ public enum Output {
 
     static func demoted(_ text: String) -> String {
         guard text.contains("### ") else { return text }
-        // Split on the newline byte, so "x\r\n### Page" is caught as well.
+        // Split on the newline byte, so "x\r\n### Page" is caught as well. Spaces around it too (" ### Events "): a
+        // reader takes that for the title as well.
         return lines(text).map { line in
-            line.utf8.first == UInt8(ascii: "#") && line.utf8.count <= 12 && contextTitles.contains(String(line.hasSuffix("\r") ? line.dropLast() : line)) ? "#" + line : line
+            guard line.utf8.count <= 24 else { return String(line) }
+            guard contextTitles.contains(line.trimmingCharacters(in: .whitespaces.union(.init(charactersIn: "\r")))),
+                  let hash = line.firstIndex(of: "#") else { return String(line) }
+            return line[..<hash] + "#" + line[hash...]
         }.joined(separator: "\n")
     }
 
