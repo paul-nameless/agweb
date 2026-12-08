@@ -514,7 +514,7 @@ check 'button "Long word word word word word word word word word word word word 
 check '^BUTTON$' -w ev --raw eval '(el) => el.tagName' 'role=button[name="Long word word word word word word word word word word word word word word word word word word word word word word word…"]'
 # <container> >> <target> looks only inside the container, its shadow root or a same-origin frame: two rapi-doc
 # operations share their textbox and TRY names.
-check "Page" -w ev eval "() => { const h = document.createElement('div'); h.id = 'host2'; document.body.append(h); h.attachShadow({ mode: 'open' }).innerHTML = '<section id=op2><h2>GET /op2</h2><input data-pname=\\'ident\\'><button onclick=\"window.tried = 2\">TRY</button></section>'; document.querySelector('iframe').id = 'nest' }"
+check "Page" -w ev eval "() => { const h = document.createElement('div'); h.id = 'host2'; document.body.append(h); h.attachShadow({ mode: 'open' }).innerHTML = '<section id=op2><h2>GET /op2</h2><input data-pname=\\'ident\\'><button onclick=\"window.tried = 2\">TRY</button></section>'; document.querySelector('iframe[srcdoc]').id = 'nest' }"
 fails 'matches 2 elements' -w ev click 'role=button[name="TRY"]'
 check "Page" -w ev click '#op2 >> role=button[name="TRY"]'
 check '^2$' -w ev --raw eval 'window.tried'
