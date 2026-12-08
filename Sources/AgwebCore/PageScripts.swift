@@ -1128,6 +1128,8 @@ public enum PageScripts {
       const get = (proto, key) => uncurry(descriptor(proto, key).get);
       const eventMessage = get(ErrorEventProto, 'message'), eventFile = get(ErrorEventProto, 'filename');
       const eventLine = get(ErrorEventProto, 'lineno'), eventReason = get(PromiseRejectionEvent.prototype, 'reason');
+      // A DOMException's name and message are getters on its prototype, not stored: a refused clipboard write printed "Error: ".
+      const DOMExceptionProto = DOMException.prototype, domName = get(DOMExceptionProto, 'name'), domMessage = get(DOMExceptionProto, 'message');
       const GETTER = {};
       // A property's stored value, looked up through the prototypes without calling anything.
       const stored = (o, key) => {
@@ -1145,6 +1147,7 @@ public enum PageScripts {
           default: return String(a);
         }
         if (a === null) return 'null';
+        if (isProto(DOMExceptionProto, a)) { try { return domName(a) + ': ' + domMessage(a); } catch { return 'DOMException'; } }
         if (isProto(ErrorProto, a)) {
           const name = stored(a, 'name'), message = stored(a, 'message'), stack = stored(a, 'stack');
           // WebKit's stack is only the frames, without V8's "TypeError: message" first line.

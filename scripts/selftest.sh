@@ -1060,10 +1060,10 @@ else skip "a copy 1.2 s after a click (WebKit refuses it before macOS 27)"; fi
 # A focused field doesn't take over a copy of what the page selected elsewhere.
 check "Page" -w cb click '#f'
 check 'copied "para text"' -w cb click '#sel'
-[ "$failures" -gt "$copy_failures" ] && "$agweb" -w cb console 2>&1 | sed 's/^/      console | /'
 check "Page" -w cb click '#f'
 check "Page" -w cb press Meta+a
 check 'copied "field text"' -w cb press Meta+c
+[ "$failures" -gt "$copy_failures" ] && "$agweb" -w cb console 2>&1 | sed 's/^/      console | /'
 check "holds 4 characters" -w cb clipboard-set 4821
 check "Page" -w cb click '#otp input >> nth=0'
 check "the page's paste handler took it" -w cb press Meta+v
@@ -1251,6 +1251,9 @@ lacks "careful" -w beta console error
 lacks "new error" -w beta eval 1
 check "Page" -w beta eval "() => { setTimeout(() => null.x, 0) }"
 check "pageerror: TypeError: null is not an object" -w beta console error
+# A DOMException's name and message are its prototype's getters: they show too.
+check "Page" -w beta eval "() => { Promise.reject(new DOMException('not now', 'NotAllowedError')) }"
+check "pageerror: NotAllowedError: not now" -w beta console error
 check "warn: careful" -w beta console warning
 check "warn: careful" -w beta console --clear
 check "no console messages" -w beta console
