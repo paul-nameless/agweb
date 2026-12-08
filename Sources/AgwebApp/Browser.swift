@@ -1447,6 +1447,8 @@ final class Browser {
             let opened = tab.workspace.tabs.firstIndex { $0 === source }.map { "popup opened as tab \($0): " }
             closeTab(source)
             if let opened { for each in [tab] + popups { each.events.removeAll { $0.hasPrefix(opened) } } }
+            // Closing it may hand the workspace to an unrelated tab (its opener closed itself): the agent's goes on.
+            if !([tab] + popups).contains(where: { $0.id == tab.workspace.currentID && !$0.closed }) { drive(tab) }
         }
         guard let result = source.downloadsEnded.dropFirst(before).first else { throw Failure("the download did not finish within 2 minutes") }
         return try result.get()
