@@ -1003,6 +1003,7 @@ check '^    - textbox "ZIP" \[ref=e4\]' -w xo snapshot
 check "Page" -w xo fill e2 --secret-cmd 'echo 4242424242424242'
 lacks "4242" -w xo snapshot
 check "^16 http://localhost:$port\$" -w xo --raw eval "el => el.value.length + ' ' + origin" e2
+fails "frame's document isn't reachable from the page" -w xo eval "el => el.contentDocument.title" e1
 check "Page" -w xo click e4
 check "Page" -w xo type 90210
 check 'button "zip 90210"' -w xo click e5

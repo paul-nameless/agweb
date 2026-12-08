@@ -1139,6 +1139,10 @@ final class Browser {
             } catch let failure as Failure where failure.description.contains("SyntaxError") {
                 tab.forgetEvalError(since: lines)
                 throw failure
+            } catch let failure as Failure where failure.description.contains("TypeError") && failure.description.contains(".contentDocument") {
+                // A sandboxed (no allow-same-origin) or cross-origin frame's contentDocument is null.
+                throw Failure(failure.description + "; a cross-origin or sandboxed frame's document isn't reachable from the page: "
+                              + "snapshot or markdown the frame's ref, or eval with a ref inside it, which runs in the frame (el.ownerDocument is its document)")
             }
             // `location.href = …` returns before the page goes; the next command must see the new one, not the old.
             try? await Task.sleep(for: .milliseconds(50))
