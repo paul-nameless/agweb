@@ -1548,6 +1548,7 @@ final class Browser {
                     _ = try await tab.call(PageScripts.shotStart)
                     view.height = min(cap, view.height + height)
                     try await grow(view)
+                    _ = try? await tab.call(PageScripts.shotLazy, timeout: 5)
                     box = try numbers(try await tab.call(PageScripts.shotElement, ["target": target]))
                     // Its height now: it may have reflowed with the view.
                     if let shown = box["shown"], let height = box["height"], shown < height - 1 {
@@ -1569,9 +1570,18 @@ final class Browser {
             guard fullPage else { return (try await shot(CGRect(origin: .zero, size: view)), nil) }
             // The page's own height, plus what its scroller hides: a message list sized to the window grows with it.
             let first = try numbers(try await tab.call(PageScripts.shotStart))
-            let page = first["page"] ?? view.height, hidden = first["hidden"] ?? 0
+            var page = first["page"] ?? view.height
+            let hidden = first["hidden"] ?? 0
             var height = min(cap, page + hidden)
             try await grow(CGSize(width: view.width, height: height))
+            // Lazy frames and images below the fold load now; what they add to the page's height grows the view once more.
+            let lazy = (try? numbers(try await tab.call(PageScripts.shotLazy, timeout: 5))) ?? [:]
+            let loading = Int(lazy["left"] ?? 0)
+            if let now = lazy["page"], now > page + 1 {
+                page = now
+                height = min(cap, page + hidden)
+                try await grow(CGSize(width: view.width, height: height))
+            }
             var left = 0.0
             if hidden > 1 {
                 var now = try numbers(try await tab.call(PageScripts.shotMeasure))
@@ -1612,7 +1622,6 @@ final class Browser {
                 }
             }
             let cut = max(0, page - height) + (left > 1 ? left : 0)
-            let loading = Int(try await tab.call(PageScripts.shotLazy, timeout: 5)) ?? 0
             let note = left > 1 && height < cap ? "the page scrolls inside a box that doesn't grow with the window, and \(Int(left)) px of it don't show: markdown reads them"
                 : height >= cap && cut > 1 ? "a screenshot stops at 16384 px: \(Int(cut)) px more of the page don't show"
                 : loading > 0 ? "\(loading) lazy frame\(loading == 1 ? "" : "s") or image\(loading == 1 ? "" : "s") below the fold hadn't loaded after 2 s and may show blank" : nil

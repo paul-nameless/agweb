@@ -631,16 +631,18 @@ public enum PageScripts {
       if (el.clientWidth * el.clientHeight > area) { area = el.clientWidth * el.clientHeight; scroller = el; }
     }
     // Lazy frames and images the page never brought near the viewport load only once the view grows to show them, so
-    // the shot waits for them (shotLazy). A frame of this origin says whether it has loaded (its first document is
-    // about:blank); another origin's is taken as not yet when it lies below what was ever shown.
+    // the shot waits for them (shotLazy): images not complete, and frames of this origin still on their first,
+    // about:blank document. Not another origin's frame, which can't say whether it loaded (an embed that did would cost
+    // every shot the whole wait), nor anything not rendered (display:none never loads).
     const lazy = [];
     for (const el of document.querySelectorAll('iframe[loading="lazy" i], img[loading="lazy" i]')) {
+      if (!el.getClientRects().length) continue;
       if (el.tagName === 'IMG') { if (el.complete) continue; }
       else {
         let doc = null; try { doc = el.contentDocument; } catch {}
-        if (doc ? doc.URL !== 'about:blank' : el.getBoundingClientRect().top < innerHeight) continue;
+        if (!doc || doc.URL !== 'about:blank' || !(el.hasAttribute('srcdoc') || el.getAttribute('src'))) continue;
       }
-      const item = { done: false };
+      const item = { el, done: false };
       item.loaded = new Promise(r => { const end = () => { item.done = true; r(); }; el.addEventListener('load', end, { once: true }); el.addEventListener('error', end, { once: true }); });
       lazy.push(item);
     }
@@ -650,14 +652,19 @@ public enum PageScripts {
     """
 
     /// After the view grew to the page's height: waits up to 2 s for the lazy frames and images `shotStart` found, then a
-    /// moment for what their scripts draw; the number still loading.
+    /// moment for what their scripts draw; the number still loading, and the page's height then.
     public static let shotLazy = """
-    const lazy = globalThis.agwebShot?.lazy ?? [];
-    if (!lazy.length) return '0';
+    const page = () => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
+    // Only what the grown view shows loads: not one a re-render dropped, past the 16384 px cap, or off to the side
+    // (a carousel's next slide).
+    const shows = (el) => { if (!el.isConnected) return false; const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+    const lazy = (globalThis.agwebShot?.lazy ?? []).filter(l => shows(l.el));
+    if (!lazy.length) return JSON.stringify({ left: 0, page: page() });
     await Promise.race([Promise.all(lazy.map(l => l.loaded)), new Promise(r => setTimeout(r, 2000))]);
     await new Promise(r => setTimeout(r, 300));
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-    return String(lazy.filter(l => !l.done).length);
+    // The page's height now: an image without a set size grows it as it loads.
+    return JSON.stringify({ left: lazy.filter(l => !l.done && l.el.isConnected).length, page: page() });
     """
 
     /// After the view grew: how much of the scroller `shotStart` found is still hidden, and the height the document's

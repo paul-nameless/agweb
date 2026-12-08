@@ -288,7 +288,8 @@ check "Page" -w out goto "http://127.0.0.1:$port/capped.html"
 check "box that doesn't grow with the window" -w out screenshot --full-page --filename="$dir/capped.png"
 [ "$(height "$dir/capped.png")" -eq 1200 ] || fail "screenshot --full-page of a capped app shell has a blank band"
 # A lazy iframe below the fold loads only once the view grows to show it: the shot waits for it and what it draws.
-printf '<!doctype html><div style="height:3000px">spacer</div><iframe loading="lazy" style="width:300px;height:200px;border:0" srcdoc="<body style=margin:0><script>setTimeout(() => document.body.style.background = %s, 50)</script>"></iframe>' "'#f00'" > "$dir/lazy.html"
+printf '<body style="margin:0"><script>setTimeout(() => document.body.style.background = "#f00", 50)</script>' > "$dir/lazyframe.html"
+printf '<!doctype html><div style="height:3000px">spacer</div><iframe loading="lazy" style="width:300px;height:200px;border:0" src="/lazyframe.html"></iframe>' > "$dir/lazy.html"
 check "Page" -w out goto "http://127.0.0.1:$port/lazy.html"
 check "Screenshot" -w out screenshot --full-page --filename="$dir/lazy.png"
 sips -c 100 100 --cropOffset 3050 50 -s format bmp "$dir/lazy.png" --out "$dir/lazy.bmp" >/dev/null 2>&1
