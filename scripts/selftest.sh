@@ -1415,7 +1415,7 @@ check '"asking":"Log in please"' list --json
 wait $asking || fail "ask did not return when its text appeared: $(cat "$dir/ask.out")"
 grep -q 'text "Logged in as tester" (the person didn' "$dir/ask.out" || fail "ask's reply: $(cat "$dir/ask.out")"
 # Already true: refused, the person never sees the bar.
-fails 'already true: text "Logged in as tester", so the person would have nothing to do' -w asker ask "Log in please" --text='Logged in as tester'
+fails 'already true: text "Logged in as tester" (the tab is at http.*?ask), so the person would have nothing to do' -w asker ask "Log in please" --text='Logged in as tester'
 check '"asking":null' list --json
 fails "timed out after 0.5 s waiting for the person" -w asker ask "Nobody will click" --timeout=500
 # An ask whose CLI is killed (an agent's shell stopped) frees the workspace at once, not after its 10 minutes.

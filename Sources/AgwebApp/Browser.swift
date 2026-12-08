@@ -1728,10 +1728,17 @@ final class Browser {
         let condition = condition(tab, target, options)
         // Before the window and bar show: an ask a queued close will stop must not bring them up.
         try checkStop(tab.workspace)
-        // It would end at once, the person never asked: 4 of 6 logged `ask --url` returned in under 60 ms so.
-        if let condition, try await condition.check() {
-            throw Failure("already true: \(condition.what), so the person would have nothing to do; ask for what their action changes, "
-                          + "or give no condition and they click Done")
+        // It would end at once, the person never asked: 4 of 6 logged `ask --url` returned in under 60 ms so. Not on a
+        // Basic login's 401 page, which sits at the address the login leads to. A check that fails is "not yet", as in
+        // poll (a page mid-navigation), unless it never will hold.
+        if let condition, tab.authWall == nil {
+            let holds: Bool
+            do { holds = try await condition.check() } catch let error as Failure where error.description.contains("invalid selector")
+                || error.description.contains("take a new snapshot") || error.description.contains("was closed") { throw error } catch { holds = false }
+            if holds {
+                throw Failure("already true: \(condition.what) (the tab is at \(tab.webView.url?.absoluteString ?? "no page")), so the person would have "
+                              + "nothing to do; ask for what their action changes, or give no condition and they click Done")
+            }
         }
         final class Flag { var on = false }
         let done = Flag()
@@ -1743,24 +1750,24 @@ final class Browser {
             tab.asking = nil
             mainWindow.hideAsk(on: tab.webView)
         }
-        // Asked on a page wanting a Basic login and given no condition: done once a page without one has loaded.
-        let wall = condition == nil ? tab.authWall?.origin : nil
+        // Asked on a page wanting a Basic login: nothing counts until a page without one has loaded (a condition on the
+        // 401 page's own address held from the start), and with no condition that is the end.
+        let wall = tab.authWall?.origin
         let waited = try await poll(ms / 1000, "the person (\(message))", in: tab.workspace) {
             guard tab.webView.window != nil else { throw Failure("the tab was closed while asking the person") }
             if done.on { return true }
-            if wall != nil { return tab.authWall == nil && !tab.webView.isLoading }
-            return try await condition?.check() ?? false
+            if wall != nil, tab.authWall != nil || tab.webView.isLoading { return false }
+            return try await condition?.check() ?? (wall != nil)
         }
         let found = condition.map { elsewhere($0.matched(), tab) } ?? ""
         let how = done.on ? "the person clicked Done"
-            : wall.map { "\($0) no longer asks for a login (the person didn't need to click Done)" }
-            ?? "\(condition?.what ?? "")\(found) (the person didn't need to click Done)"
+            : condition.map { "\($0.what)\(found) (the person didn't need to click Done)" }
+            ?? "\(wall ?? "") no longer asks for a login (the person didn't need to click Done)"
         return "\(how) after \(String(format: "%.0f", waited)) s"
     }
 
-    /// Checks every 100 ms until `check` holds; the seconds it took.
-    /// Returns the seconds waited, 0 when the first check passed: that check alone can take a few tenths of a second
-    /// on a busy Mac, and a time read as "already true" on its own failed the selftest now and then.
+    /// Checks every 100 ms until `check` holds; the seconds it took, 0 when the first check passed: that check alone can
+    /// take a few tenths of a second on a busy Mac, and a time read as "already true" on its own failed the selftest now and then.
     private func poll(_ timeout: Double, _ what: String, in workspace: Workspace, _ check: () async throws -> Bool) async throws -> Double {
         let start = ProcessInfo.processInfo.systemUptime
         var ambiguousSince: Double?
