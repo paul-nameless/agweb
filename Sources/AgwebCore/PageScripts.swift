@@ -685,9 +685,9 @@ public enum PageScripts {
       if (el.clientWidth * el.clientHeight > area) { area = el.clientWidth * el.clientHeight; scroller = el; }
     }
     // Lazy frames and images the page never brought near the viewport load only once the view grows to show them, so
-    // the shot waits for them (shotLazy): images not complete, and frames of this origin still on their first,
-    // about:blank document. Not another origin's frame, which can't say whether it loaded (an embed that did would cost
-    // every shot the whole wait), nor anything not rendered (display:none never loads).
+    // the shot waits for them (shotLazy): images not complete, and frames still on their first, about:blank document
+    // (the parent's origin, whatever they will load). A frame showing another origin's page already loaded is skipped
+    // (its document can't be read), as is anything not rendered (display:none never loads).
     const lazy = [];
     for (const el of document.querySelectorAll('iframe[loading="lazy" i], img[loading="lazy" i]')) {
       if (!el.getClientRects().length) continue;
@@ -711,9 +711,20 @@ public enum PageScripts {
     const page = () => Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0);
     // Only what the grown view shows loads: not one a re-render dropped, past the 16384 px cap, or off to the side
     // (a carousel's next slide).
-    const shows = (el) => { if (!el.isConnected) return false; const r = el.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+    // Nor one a scrolling box clips away, which never comes into view either.
+    const shows = (el) => {
+      if (!el.isConnected) return false;
+      const r = el.getBoundingClientRect();
+      let [top, bottom, left, right] = [Math.max(r.top, 0), Math.min(r.bottom, innerHeight), Math.max(r.left, 0), Math.min(r.right, innerWidth)];
+      for (let a = el.parentElement; a && top < bottom && left < right; a = a.parentElement) {
+        if (getComputedStyle(a).overflow === 'visible') continue;
+        const b = a.getBoundingClientRect();
+        [top, bottom, left, right] = [Math.max(top, b.top), Math.min(bottom, b.bottom), Math.max(left, b.left), Math.min(right, b.right)];
+      }
+      return top < bottom && left < right;
+    };
     const lazy = (globalThis.agwebShot?.lazy ?? []).filter(l => shows(l.el));
-    if (!lazy.length) return JSON.stringify({ left: 0, page: page() });
+    if (!lazy.length) return JSON.stringify({ left: 0 });
     await Promise.race([Promise.all(lazy.map(l => l.loaded)), new Promise(r => setTimeout(r, 2000))]);
     await new Promise(r => setTimeout(r, 300));
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));

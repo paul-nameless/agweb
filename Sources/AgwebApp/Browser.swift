@@ -1554,8 +1554,11 @@ final class Browser {
                     _ = try await tab.call(PageScripts.shotStart)
                     view.height = min(cap, view.height + height)
                     try await grow(view)
-                    _ = try? await tab.call(PageScripts.shotLazy, timeout: 5)
                     box = try numbers(try await tab.call(PageScripts.shotElement, ["target": target]))
+                    // Once it's at the top: what shows is it.
+                    if let lazy = try? await tab.call(PageScripts.shotLazy, timeout: 5), lazy.contains("page") {
+                        box = try numbers(try await tab.call(PageScripts.shotElement, ["target": target]))
+                    }
                     // Its height now: it may have reflowed with the view.
                     if let shown = box["shown"], let height = box["height"], shown < height - 1 {
                         // Only the part that shows: the rest of the box would picture whatever lies past the cut.
@@ -1583,8 +1586,9 @@ final class Browser {
             // Lazy frames and images below the fold load now; what they add to the page's height grows the view once more.
             let lazy = (try? numbers(try await tab.call(PageScripts.shotLazy, timeout: 5))) ?? [:]
             let loading = Int(lazy["left"] ?? 0)
-            if let now = lazy["page"], now > page + 1 {
-                page = now
+            // scrollHeight never says less than the view, so only past the grown view is the page taller.
+            if let now = lazy["page"], now > height + 1, height < cap {
+                page += now - height
                 height = min(cap, page + hidden)
                 try await grow(CGSize(width: view.width, height: height))
             }
