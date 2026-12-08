@@ -771,6 +771,10 @@ check "1: (current)" -w tabs tab-select 1
 start=$(now)
 fails "the tab was closed" -w tabs eval "() => new Promise(r => { window.keep = r; setTimeout(() => window.close(), 1200) })"
 /usr/bin/python3 -c "import sys; sys.exit(0 if $(now) - $start < 4 else 1)" || fail "eval on a closing popup waited for its timeout"
+# A script that closes its popup still gives its answer, which arrives after the close.
+check "popup opened as tab 1" -w tabs click '#pop'
+check "1: (current)" -w tabs tab-select 1
+check "^42$" -w tabs eval --raw "() => { window.close(); return 42 }"
 check "popup opened as tab 1" -w tabs click '#pop'
 check "1: (current)" -w tabs tab-select 1
 fails "no tab 9" -w tabs tab-close 9

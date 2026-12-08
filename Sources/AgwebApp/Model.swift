@@ -966,9 +966,13 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// runs on while anything still holds the web view: the sidebar's SwiftUI rows keep closed tabs for minutes.
     func closePage() {
         closed = true
+        // A script's answer can still be on its way (`eval "window.close(); return 1"` closes before it arrives).
         let pending = pendingCalls
         pendingCalls = [:]
-        for call in pending.values { call.resume(.failure(Failure("the tab was closed"))) }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            for call in pending.values { call.resume(.failure(Failure("the tab was closed"))) }
+        }
         let selector = NSSelectorFromString("_close")
         guard webView.responds(to: selector) else { return }
         typealias Close = @convention(c) (AnyObject, Selector) -> Void
