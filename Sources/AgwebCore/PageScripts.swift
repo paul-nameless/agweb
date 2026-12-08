@@ -728,7 +728,8 @@ public enum PageScripts {
       if (!el.isConnected) return false;
       const r = el.getBoundingClientRect();
       let [top, bottom, left, right] = [Math.max(r.top, 0), Math.min(r.bottom, innerHeight), Math.max(r.left, 0), Math.min(r.right, innerWidth)];
-      for (let a = el.parentElement; a && top < bottom && left < right; a = a.parentElement) {
+      // Not body or html: their overflow goes to the viewport (body { overflow-x: hidden } clips nothing).
+      for (let a = el.parentElement; a && a !== document.body && a !== document.documentElement && top < bottom && left < right; a = a.parentElement) {
         if (getComputedStyle(a).overflow === 'visible') continue;
         const b = a.getBoundingClientRect();
         [top, bottom, left, right] = [Math.max(top, b.top), Math.min(bottom, b.bottom), Math.max(left, b.left), Math.min(right, b.right)];
