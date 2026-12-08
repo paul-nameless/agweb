@@ -2,7 +2,8 @@
 // isolated "agweb" content world, which shares the DOM with the page but not its globals, so the page cannot see or
 // clobber window.__agweb. The hooks, the shims, `evaluate` and the scripts reading the hooks' globals run in the page's.
 public enum PageScripts {
-    /// The ref a scoped target starts from (`e12 >> role=textbox`), which decides the frame it runs in.
+    /// The ref a scoped target starts from (`e12 >> role=textbox`): the refill check reads it, and one in a cross-origin
+    /// frame is refused (the target's script runs in the page).
     public static func scopeRef(_ target: String) -> String? {
         guard let range = target.range(of: #"^\s*e\d+\s*>>(?!\s*nth=)"#, options: .regularExpression) else { return nil }
         return target[range].filter { $0 == "e" || $0.isNumber }
