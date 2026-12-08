@@ -4,7 +4,7 @@
 public enum PageScripts {
     /// Why an empty target fails; the page's `find` and the commands that read no target as the whole page share it.
     public static let emptyTarget = "the target is empty (an unset shell variable?); use a ref from snapshot (e12), role=…, text=… or CSS"
-    /// Targets: a snapshot ref (`e12`), `role=button[name="Save"]` (name: case-insensitive substring), `text=Save`
+    /// Targets: a snapshot ref (`e12`), `role=button[name="Save"]` (name: case-insensitive substring, a whole-name match first), `text=Save`
     /// (substring) or `text="Save"` (exact), else a CSS selector. Several visible matches fail, so a click never lands
     /// on the wrong one; CSS with none visible takes the first hidden match (a styled control's native input).
     /// An element keeps its ref while it lives. Every document numbers on from `refSeed` (the workspace's highest
@@ -115,13 +115,16 @@ public enum PageScripts {
     // Every visible element a role= or text= target matches.
     const matchesOf = (target) => {
       if (target.startsWith('role=')) {
-        // name*= is accepted too: the name is a substring either way. [level=N] as a snapshot prints it for headings.
+        // The name is a substring either way, but with name= a match whose whole name it is wins over the others
+        // (findOne: "Cancel order" beside "Do not cancel order"); name*= asks for a substring only. [level=N] as a
+        // snapshot prints it for headings.
         const head = /^role=([\\w-]+)/.exec(target), filters = {};
-        let rest = head ? target.slice(head[0].length) : null;
+        let rest = head ? target.slice(head[0].length) : null, substring = false;
         while (rest) {
-          const f = /^\\[(name|level)\\*?=(?:"([^"]*)"|'([^']*)'|([^\\]]*))\\]/.exec(rest);
+          const f = /^\\[(name|level)(\\*?)=(?:"([^"]*)"|'([^']*)'|([^\\]]*))\\]/.exec(rest);
           if (!f) { rest = null; break; }
-          filters[f[1]] = f[2] ?? f[3] ?? f[4];
+          filters[f[1]] = f[3] ?? f[4] ?? f[5];
+          if (f[1] === 'name') substring = f[2] === '*';
           rest = rest.slice(f[0].length);
         }
         if (rest === null || (filters.level !== undefined && !/^-?\\d+$/.test(filters.level))) {
@@ -130,8 +133,12 @@ public enum PageScripts {
           throw e;
         }
         const role = head[1], name = filters.name?.toLowerCase().replace(/…$/, ''); // a cut name copied from a snapshot
-        return [...all(document)].filter(el => roleOf(el) === role && visible(el) && (name === undefined || nameOf(el).toLowerCase().includes(name))
+        const out = [...all(document)].filter(el => roleOf(el) === role && visible(el) && (name === undefined || nameOf(el).toLowerCase().includes(name))
           && (filters.level === undefined || levelOf(el) === +filters.level));
+        // Not for a cut name: it is only the start of one, and could equal another element's whole name.
+        const whole = name === undefined || substring || filters.name.endsWith('…') ? null : name.replace(/\\s+/g, ' ').trim();
+        out.exact = whole === null ? [] : out.filter(el => nameOf(el).replace(/\\s+/g, ' ').trim().toLowerCase() === whole);
+        return out;
       }
       // Not clean(): its 120-character cut would hide the end of a long paragraph.
       const whole = (s) => (s || '').replace(/\\s+/g, ' ').trim();
@@ -205,6 +212,7 @@ public enum PageScripts {
         const near = role ? [...all(document)].filter(el => roleOf(el) === role && visible(el)) : [];
         throw new Error(`no visible element matches ${target}` + (near.length ? `; visible ${role}s: ${list(near)}` : ''));
       }
+      if (matches.length > 1 && matches.exact?.length === 1) return matches.exact[0];
       if (matches.length > 1) {
         throw new Error(`${target} matches ${matches.length} elements: ${list(matches)}. Be more specific, use a ref from snapshot, or add >> nth=0`);
       }

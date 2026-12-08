@@ -405,6 +405,17 @@ fails 'button matches [0-9]* elements: button "Press me" \[ref=e2\] (nth=0); ' -
 check "Page" -w loc eval "() => { for (const [t, h] of [['Hidden', true], ['One', false], ['Two', false]]) { const b = document.createElement('button'); b.className = 'dup'; b.textContent = t; b.hidden = h; document.body.append(b) } }"
 fails 'button "Two" \[ref=e[0-9]*\] (nth=2)\. .*add >> nth=N as listed' -w loc click '.dup'
 check "Page" -w loc eval "() => document.querySelectorAll('.dup').forEach(b => b.remove())"
+# A role name is a substring, but of several matches the one whose whole name it is wins; name*= and nth don't.
+check "Page" -w loc eval "() => { for (const t of ['Do not cancel order', 'Cancel order']) { const b = document.createElement('button'); b.className = 'co'; b.textContent = t; b.onclick = () => window.co = t; document.body.append(b) } }"
+check "Page" -w loc click 'role=button[name="cancel order"]'
+check '"Cancel order"' -w loc eval 'window.co'
+fails 'matches 2 elements' -w loc click 'role=button[name*="cancel order"]'
+fails 'matches 2 elements' -w loc click 'role=button[name="cancel"]'
+check "Page" -w loc click 'role=button[name="cancel order"] >> nth=0'
+check '"Do not cancel order"' -w loc eval 'window.co'
+check "Page" -w loc eval "() => { const b = document.createElement('button'); b.className = 'co'; b.textContent = 'Cancel order'; document.body.append(b) }"
+fails 'matches 3 elements' -w loc click 'role=button[name="cancel order"]'
+check "Page" -w loc eval "() => document.querySelectorAll('.co').forEach(b => b.remove())"
 check '^- form' -w loc snapshot '#f'
 lacks 'Press me' -w loc snapshot '#f'
 # CSS compares a URL attribute as written; the miss names the element whose resolved URL matched.
