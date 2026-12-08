@@ -505,7 +505,7 @@ if !isServing(socket) {
         launch.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         // The selftest's: a shorter awake time after a command, install targets away from the person's, a local filter list
         // and update feed, the passkey store and how long a page may ask, a short unload time.
-        let passed = ["AGWEB_AWAKE_SECONDS", "AGWEB_HOME", "AGWEB_CLI_LINK", "AGWEB_ADBLOCK_LISTS", "AGWEB_UPDATE_FEED", "AGWEB_PASSKEY_STORE", "AGWEB_PASSKEY_SECONDS", "AGWEB_UNLOAD_SECONDS"].flatMap { name in env[name].map { ["--env", "\(name)=\($0)"] } ?? [] }
+        let passed = Agweb.launchEnvironment.flatMap { name in env[name].map { ["--env", "\(name)=\($0)"] } ?? [] }
         launch.arguments = ["-g", "-n", "--env", "AGWEB_ROOT=\(Agweb.root.path)"] + passed + ["-a", app]
         try launch.run()
         launch.waitUntilExit()

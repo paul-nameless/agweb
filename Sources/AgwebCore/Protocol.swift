@@ -56,6 +56,11 @@ public enum Agweb {
     public static var isDefaultRoot: Bool { resolved.isDefault }
     /// `build.sh --test`; it runs only on a root of its own, so a forgotten AGWEB_ROOT can't take over the person's.
     public static func isTestBuild(_ bundleIdentifier: String) -> Bool { bundleIdentifier.hasSuffix(".test") }
+
+    /// The settings a launch hands the app besides AGWEB_ROOT, from the CLI and from a self-update's relaunch alike;
+    /// most are the selftest's.
+    public static let launchEnvironment = ["AGWEB_AWAKE_SECONDS", "AGWEB_HOME", "AGWEB_CLI_LINK", "AGWEB_ADBLOCK_LISTS", "AGWEB_UPDATE_FEED",
+                                           "AGWEB_PASSKEY_STORE", "AGWEB_PASSKEY_SECONDS", "AGWEB_UNLOAD_SECONDS"]
     /// Settings and the window frame of a non-default root, a defaults domain of its own.
     public static func settingsSuite(root: URL) -> String { "agweb.root" + root.path.replacingOccurrences(of: "/", with: "_") }
 

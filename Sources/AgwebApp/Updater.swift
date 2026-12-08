@@ -93,8 +93,7 @@ enum Updater {
 
     /// Starts the swapped-in app once this process is gone, in the background as the CLI launches it, on this root.
     static func relaunchAfterExit() throws {
-        let passed = ["AGWEB_AWAKE_SECONDS", "AGWEB_HOME", "AGWEB_CLI_LINK", "AGWEB_ADBLOCK_LISTS", "AGWEB_UPDATE_FEED"]
-            .compactMap { name in ProcessInfo.processInfo.environment[name].map { "--env \(quoted("\(name)=\($0)"))" } }
+        let passed = Agweb.launchEnvironment.compactMap { name in ProcessInfo.processInfo.environment[name].map { "--env \(quoted("\(name)=\($0)"))" } }
         let script = "while kill -0 \(getpid()) 2>/dev/null; do sleep 0.2; done; exec /usr/bin/open -g -n --env "
             + quoted("AGWEB_ROOT=\(Agweb.root.path)") + " " + passed.joined(separator: " ") + " -a " + quoted(Bundle.main.bundleURL.path)
         let process = Process()
