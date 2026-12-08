@@ -842,12 +842,11 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored private var loadWaiter: CheckedContinuation<Void, Error>?
     @ObservationIgnored private var initialLoad: Task<Void, Error>?
     @ObservationIgnored private var loadGeneration = 0
-    /// `closePage` ran: WebKit fails a script still waiting on the page with an unrelated error.
+    /// `closePage` ran: a script sent after it fails as "the tab was closed", as does one WebKit fails later.
     @ObservationIgnored private(set) var closed = false
     /// Scripts waiting on the page, which `closePage` fails: WebKit fails them itself only when the page's process
     /// ends with it, and a popup sharing its opener's process left an `eval` on it to wait out its timeout.
-    @ObservationIgnored private var pendingCalls: [Int: CheckedContinuation<String, Error>] = [:]
-    @ObservationIgnored private var callCount = 0
+    @ObservationIgnored private var pendingCalls: [ObjectIdentifier: PendingCall] = [:]
     /// The navigation `load` started; another one ending (the page it replaced) doesn't end the wait.
     @ObservationIgnored private var expected: WKNavigation?
     @ObservationIgnored private var loadTimeout: Task<Void, Never>?
@@ -969,7 +968,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         closed = true
         let pending = pendingCalls
         pendingCalls = [:]
-        for continuation in pending.values { continuation.resume(throwing: Failure("the tab was closed")) }
+        for call in pending.values { call.resume(.failure(Failure("the tab was closed"))) }
         let selector = NSSelectorFromString("_close")
         guard webView.responds(to: selector) else { return }
         typealias Close = @convention(c) (AnyObject, Selector) -> Void
@@ -1625,41 +1624,47 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// argument's ref, else in the page.
     /// `timeout`: a script sent to a page as it is replaced can get no answer at all; polls use a short one.
     func call(_ body: String, _ arguments: [String: Any] = [:], world: WKContentWorld? = nil, frame: Frame? = nil, timeout: Double = 30) async throws -> String {
-        if closed { throw Failure("the tab was closed") }
         let world = world ?? Tab.agentWorld
         let info = (frame ?? (arguments["target"] as? String).flatMap { frameRefs[$0] })?.info
         var arguments = arguments
         if arguments["refSeed"] == nil { arguments["refSeed"] = workspace.refSeed }
         return try await withTimeout(timeout, "page script") { [webView, arguments, workspace, weak self] in
             try await withCheckedThrowingContinuation { continuation in
-                let id = self?.hold(continuation)
-                webView.callAsyncJavaScript(body, arguments: arguments, in: info, in: world) { result in
-                    // closePage answered it already.
-                    if let id, let self, MainActor.assumeIsolated({ self.pendingCalls.removeValue(forKey: id) }) == nil { return }
+                let pending = PendingCall(continuation)
+                // Closed while this waited for the main actor: closePage has run, and wouldn't answer it.
+                guard let tab = self, !tab.closed else { return pending.resume(.failure(Failure("the tab was closed"))) }
+                tab.pendingCalls[ObjectIdentifier(pending)] = pending
+                webView.callAsyncJavaScript(body, arguments: arguments, in: info, in: world) { [weak self] result in
+                    MainActor.assumeIsolated { _ = self?.pendingCalls.removeValue(forKey: ObjectIdentifier(pending)) }
                     switch result {
-                    case .success(let value): continuation.resume(returning: value as? String ?? "\(value)")
+                    case .success(let value): pending.resume(.success(value as? String ?? "\(value)"))
                     case .failure where MainActor.assumeIsolated({ self?.closed != false }):
-                        continuation.resume(throwing: Failure("the tab was closed"))
+                        pending.resume(.failure(Failure("the tab was closed")))
                     case .failure(let error as WKError) where error.code == .javaScriptInvalidFrameTarget:
-                        continuation.resume(throwing: Failure("\((arguments["target"] as? String).map { "ref \($0) not found: " } ?? "")"
-                                                              + "its frame reloaded or closed; take a new snapshot"))
+                        pending.resume(.failure(Failure("\((arguments["target"] as? String).map { "ref \($0) not found: " } ?? "")"
+                                                              + "its frame reloaded or closed; take a new snapshot")))
                     case .failure(let error):
                         let message = (error as NSError).userInfo["WKJavaScriptExceptionMessage"] as? String ?? error.localizedDescription
                         // An error listing matches hands out refs too; the next page must not reuse them.
                         let refs = message.components(separatedBy: "ref=e").dropFirst().compactMap { Int($0.prefix { $0.isNumber }) }
                         if let highest = refs.max() { MainActor.assumeIsolated { workspace.refSeed = max(workspace.refSeed, highest) } }
                         // Replies already start with "Error: ".
-                        continuation.resume(throwing: Failure(message.hasPrefix("Error: ") ? String(message.dropFirst(7)) : message))
+                        pending.resume(.failure(Failure(message.hasPrefix("Error: ") ? String(message.dropFirst(7)) : message)))
                     }
                 }
             }
         }
     }
 
-    private func hold(_ continuation: CheckedContinuation<String, Error>) -> Int {
-        callCount += 1
-        pendingCalls[callCount] = continuation
-        return callCount
+    /// One script's answer, given once: by WebKit, or by `closePage` first. WebKit's late answer then (the shared
+    /// process ending, maybe after the tab is gone) is dropped; a second resume would crash the app.
+    private final class PendingCall: @unchecked Sendable {
+        private var continuation: CheckedContinuation<String, Error>?
+        init(_ continuation: CheckedContinuation<String, Error>) { self.continuation = continuation }
+        func resume(_ result: Result<String, Error>) {
+            continuation?.resume(with: result)
+            continuation = nil
+        }
     }
 
     /// Every frame below the page, through WebKit's private frame tree: cross-origin ones can't be reached from the page.
