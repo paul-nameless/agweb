@@ -1102,7 +1102,7 @@ final class Browser {
                 if Self.pickerKinds.contains(focused) { throw Failure("typing would open the focused \(focused)'s native picker; use: agweb fill <target> <value>") }
                 let chars = Array(text)
                 for (i, char) in chars.enumerated() {
-                    // A tab closed mid-word still runs scripts; the rest must not go nowhere and report success.
+                    // A tab closed mid-word takes native key presses without a word; the rest must not go nowhere and report success.
                     guard tab.webView.window != nil else { throw Failure("the tab was closed after \(i) of \(chars.count) characters") }
                     let hold = tab.motion.keyHold()
                     do {
