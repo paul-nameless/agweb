@@ -634,7 +634,12 @@ head -c 5 "$dir/dl/doc.pdf" 2>/dev/null | grep -q '%PDF' || fail "download of a 
 check "Page" -w net eval "() => { const f = document.createElement('form'); f.id = 'pdff'; f.method = 'post'; f.action = '/doc.pdf'; f.innerHTML = '<input name=x value=1><button>Print</button>'; document.body.prepend(f) }"
 check "URL: $u\$" -w net download '#pdff button' --filename="$dir/dl/posted.pdf"
 head -c 5 "$dir/dl/posted.pdf" 2>/dev/null | grep -q '%PDF' || fail "download of a form's PDF did not save it"
-check "Page" -w net eval "() => ['pdfl', 'pdff'].forEach(id => document.getElementById(id).remove())"
+# One a click opens in a new tab (target=_blank, window.open): saved too, and the tab it left empty closes.
+check "Page" -w net eval "() => { const a = document.createElement('a'); a.id = 'pdfb'; a.href = '/doc.pdf'; a.target = '_blank'; a.textContent = 'PDF tab'; document.body.prepend(a) }"
+check "URL: $u\$" -w net download '#pdfb' --filename="$dir/dl/blank.pdf"
+head -c 5 "$dir/dl/blank.pdf" 2>/dev/null | grep -q '%PDF' || fail "download of a PDF opened in a new tab did not save it"
+lacks "1: " -w net tab-list
+check "Page" -w net eval "() => ['pdfl', 'pdff', 'pdfb'].forEach(id => document.getElementById(id).remove())"
 check "Page" -w net eval "() => { const a = document.createElement('a'); a.id = 'pdfl'; a.href = '/doc.pdf'; a.textContent = 'PDF'; document.body.prepend(a) }"
 check "URL: .*/doc.pdf" -w net click '#pdfl'
 check "Title: agweb test" -w net goto "$u"

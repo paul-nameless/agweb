@@ -166,6 +166,8 @@ final class Browser {
         let tab = makeTab(in: workspace, configuration: configuration, opener: opener)
         // A sign-in popup asking for a passkey by itself counts as its opener's: the same click or command opened it.
         (tab.passkeyInputAt, tab.agentUntil) = (opener.passkeyInputAt, opener.agentUntil)
+        // `download`'s click opened it (target=_blank, window.open): the file it shows is the one asked for.
+        if opener.wantsFile { (tab.wantsFile, tab.downloadPath) = (true, opener.downloadPath) }
         if workspace.busy {
             drive(tab)
             return tab
@@ -1394,31 +1396,49 @@ final class Browser {
         }
     }
 
-    /// Clicks and waits for the download the click starts; returns the saved path.
+    /// Clicks and waits for the download the click starts, in its tab or a tab it opens (a PDF behind target=_blank,
+    /// which a new tab would only show); returns the saved path.
     private func download(_ tab: Tab, target: String, to path: String?, js: Bool, instant: Bool, refuseCovered: Double?) async throws -> String {
+        let earlier = Set(tab.workspace.tabs.map(ObjectIdentifier.init))
+        // Tabs the click opened, which addPopup gave wantsFile and downloadPath; they start with no downloads.
+        var popups: [Tab] { tab.workspace.tabs.filter { $0.opener === tab && !earlier.contains(ObjectIdentifier($0)) } }
         tab.downloadPath = path.map { URL(fileURLWithPath: $0) }
         tab.wantsFile = true
-        defer { tab.downloadPath = nil; tab.wantsFile = false }
+        defer {
+            for each in [tab] + popups { each.downloadPath = nil; each.wantsFile = false }
+        }
         let started = tab.downloadsStarted, ended = tab.downloadsEnded.count
         let (decided, commits, address) = (tab.pageDownloads, tab.commits, tab.url)
         try await click(tab, target: target, button: .left, js: js, forUpload: false, instant: instant, refuseCovered: refuseCovered)
+        // The tab whose download started: this one, or one the click opened.
+        func starter() -> Tab? { tab.downloadsStarted > started ? tab : popups.first { $0.downloadsStarted > 0 } }
         // 10 s; up to 60 while the answer to the click hasn't come (a server building a PDF: the tab loads and shows no
         // new page yet), which keeps the command inside the CLI's 200 s with the 2 minutes a download may take. Once
         // WebKit was told to download, the download starts a moment later, sometimes after it reports the load stopped.
         var waited = 0, limit = 100, decidedAt: Int?
-        while tab.downloadsStarted == started {
-            if decidedAt == nil, tab.pageDownloads > decided { decidedAt = waited; limit = max(limit, waited + 50) }
-            if decidedAt == nil, tab.webView.isLoading, tab.commits == commits { limit = max(limit, min(waited + 1, 600)) }
+        while starter() == nil {
+            if decidedAt == nil, tab.pageDownloads > decided || popups.contains(where: { $0.pageDownloads > 0 }) { decidedAt = waited; limit = max(limit, waited + 50) }
+            if decidedAt == nil, tab.webView.isLoading && tab.commits == commits || popups.contains(where: { $0.webView.isLoading && $0.commits == 0 }) {
+                limit = max(limit, min(waited + 1, 600))
+            }
             guard waited < limit else { break }
             try await Task.sleep(for: .milliseconds(100))
             waited += 1
         }
-        guard tab.downloadsStarted > started else { throw Failure("no download started within \(waited / 10) s of clicking \(target)") }
-        tab.wantsFile = false
+        guard let source = starter() else { throw Failure("no download started within \(waited / 10) s of clicking \(target)") }
+        source.wantsFile = false
         // The page stays as it was: the file's address, which WebKit showed while asking, is not the tab's (as in goto).
         if tab.pageDownloads > decided, tab.commits == commits { tab.url = address }
-        for _ in 0..<1200 where tab.downloadsEnded.count == ended { try await Task.sleep(for: .milliseconds(100)) }
-        guard let result = tab.downloadsEnded.dropFirst(ended).first else { throw Failure("the download did not finish within 2 minutes") }
+        let before = source === tab ? ended : 0
+        for _ in 0..<1200 where source.downloadsEnded.count == before { try await Task.sleep(for: .milliseconds(100)) }
+        // A tab opened only to hand over the file is left with no page: it goes, as in other browsers.
+        if source !== tab, source.commits == 0, source.downloadsEnded.count > before, tab.workspace.tabs.contains(where: { $0 === source }) {
+            let only = popups.count == 1
+            closeTab(source)
+            // Its "popup opened as tab N" would name a tab that's gone.
+            if only { tab.events.removeAll { $0.hasPrefix("popup opened as tab ") } }
+        }
+        guard let result = source.downloadsEnded.dropFirst(before).first else { throw Failure("the download did not finish within 2 minutes") }
         return try result.get()
     }
 

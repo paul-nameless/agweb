@@ -825,7 +825,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored var downloadPath: URL?
     /// While `download` waits on its click: a successful answer in this tab that isn't a page (a PDF, an image, JSON),
     /// which WebKit would show, is saved instead, since the agent asked for the file; an invoice form's submit showed
-    /// its PDF and timed out. A new tab the click opens isn't covered.
+    /// its PDF and timed out. A new tab the click opens gets it too (addPopup).
     @ObservationIgnored var wantsFile = false
     @ObservationIgnored var downloadsStarted = 0
     /// Main-frame loads WebKit was told to download (an attachment, a type it can't show, a file `download` asked for;
