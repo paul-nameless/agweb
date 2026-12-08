@@ -1040,6 +1040,8 @@ printf '<title>xclip</title><button onclick="navigator.clipboard.writeText(`from
 printf '<title>clip</title><button id=wt onclick="navigator.clipboard.writeText(`via writeText`)">wt</button><button id=ex onclick="document.addEventListener(`copy`, e => { e.clipboardData.setData(`text/plain`, `via setData`); e.preventDefault() }, { once: true }); document.execCommand(`copy`)">ex</button><button id=late onclick="setTimeout(() => navigator.clipboard.writeText(`late copy`), 1200)">late</button><button id=rd onclick="navigator.clipboard.readText().then(t => r.textContent = `read ` + t, e => r.textContent = e.name)">rd</button><button id=sel onclick="getSelection().selectAllChildren(para); document.execCommand(`copy`)">sel</button><p id=para>para text</p><input id=f value="field text"><div id=otp><input><input><input><input></div><p id=r></p><iframe src="http://localhost:%s/xclip.html"></iframe><script>otp.addEventListener(`paste`, e => { e.preventDefault(); [...otp.children].forEach((i, n) => i.value = e.clipboardData.getData(`text/plain`)[n] || ``) })</script>' "$port" >"$dir/clip.html"
 # A timer's write long after any input fails, as in WebKit (one within ~5 s of a click succeeds there too).
 check "Title: clip" -w cb open "http://127.0.0.1:$port/clip.html"
+# On GitHub's runners a copy right after a click is sometimes refused with a console error: show it on a failure.
+copy_failures=$failures
 check 'copied "via writeText" to the workspace clipboard' -w cb click '#wt'
 check 'copied "via setData"' -w cb click '#ex'
 check '^via setData$' -w cb --raw clipboard
@@ -1054,6 +1056,7 @@ else skip "a copy 1.2 s after a click (WebKit refuses it before macOS 27)"; fi
 # A focused field doesn't take over a copy of what the page selected elsewhere.
 check "Page" -w cb click '#f'
 check 'copied "para text"' -w cb click '#sel'
+[ "$failures" -gt "$copy_failures" ] && "$agweb" -w cb console 2>&1 | sed 's/^/      console | /'
 check "Page" -w cb click '#f'
 check "Page" -w cb press Meta+a
 check 'copied "field text"' -w cb press Meta+c
