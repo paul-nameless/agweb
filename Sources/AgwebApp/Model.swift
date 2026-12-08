@@ -297,13 +297,19 @@ final class Workspace: Identifiable {
     func applyRoutes() async {
         let setRoutes = setRoutes
         // A tab not loaded yet gets them from the user script; running a script would start its web process. Each frame
-        // gets 2 s, all at once: a page stuck in a loop, or a popup closing, never answers.
+        // gets 2 s, every tab's and frame's at once: a page stuck in a loop, or a popup closing, never answers.
+        let live = tabs.filter { $0.pendingURL == nil && !$0.unloaded && !$0.closed }
         await withTaskGroup(of: Void.self) { group in
-            for tab in tabs where tab.pendingURL == nil && !tab.unloaded && !tab.closed {
+            for tab in live {
                 group.addTask { @MainActor in
-                    for frame in [nil] + (await tab.subframes()).map(Optional.some) {
-                        _ = try? await withTimeout(2, "routes") { [webView = tab.webView] in
-                            try await webView.evaluateJavaScript(setRoutes + "0", in: frame, contentWorld: .page)
+                    let frames = [nil] + (await tab.subframes()).map(Optional.some)
+                    await withTaskGroup(of: Void.self) { inner in
+                        for frame in frames {
+                            inner.addTask { @MainActor in
+                                _ = try? await withTimeout(2, "routes") { [webView = tab.webView] in
+                                    try await webView.evaluateJavaScript(setRoutes + "0", in: frame, contentWorld: .page)
+                                }
+                            }
                         }
                     }
                 }
