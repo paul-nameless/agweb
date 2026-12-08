@@ -1400,12 +1400,15 @@ final class Browser {
     /// which a new tab would only show); returns the saved path.
     private func download(_ tab: Tab, target: String, to path: String?, js: Bool, instant: Bool, refuseCovered: Double?) async throws -> String {
         let earlier = Set(tab.workspace.tabs.map(ObjectIdentifier.init))
-        // Tabs the click opened, or a tab it opened did (an export page opening the file), which addPopup gave wantsFile
-        // and downloadPath; they start with no downloads.
+        // Tabs the click opened, or a tab it opened did (an export page opening the file): addPopup gave each the
+        // request for the file. They start with no downloads. Kept here as they show up, as a tab between them may close.
+        final class Seen { var tabs: [Tab] = [] }
+        let seen = Seen()
         var popups: [Tab] {
-            tab.workspace.tabs.filter { new in
-                !earlier.contains(ObjectIdentifier(new)) && sequence(first: new, next: { $0.opener }).dropFirst().contains { $0 === tab }
+            for new in tab.workspace.tabs where new.wantsFile && new !== tab && !earlier.contains(ObjectIdentifier(new)) && !seen.tabs.contains(where: { $0 === new }) {
+                seen.tabs.append(new)
             }
+            return seen.tabs
         }
         tab.downloadPath = path.map { URL(fileURLWithPath: $0) }
         tab.wantsFile = true

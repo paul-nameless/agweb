@@ -49,7 +49,7 @@ Targets: a snapshot ref (e12), role=button[name="Save"] (a substring; a whole-na
                                 (Meta+c, Meta+x and Meta+v use the workspace clipboard, never the person's)
   keydown | keyup <key>         hold or release a key
   upload <target> <file...>     click a file input and answer its chooser with the files
-  download <target>             click and wait for the file it starts, or a PDF it opens in the tab (--filename: where to save it)
+  download <target>             click and wait for the file it starts, or a PDF it opens in the tab or a new one (--filename: where to save it)
   eval <js> [target]            expression or () => ... in the page, or (el) => ... on the target; prints JSON
                                 (js is the same command, for sandboxes that refuse the word eval); waits up to
                                 30 s for a Promise
