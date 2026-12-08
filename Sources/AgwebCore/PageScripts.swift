@@ -135,8 +135,9 @@ public enum PageScripts {
         const role = head[1], name = filters.name?.toLowerCase().replace(/…$/, ''); // a cut name copied from a snapshot
         const out = [...all(document)].filter(el => roleOf(el) === role && visible(el) && (name === undefined || nameOf(el).toLowerCase().includes(name))
           && (filters.level === undefined || levelOf(el) === +filters.level));
-        // Not for a cut name: it is only the start of one, and could equal another element's whole name.
-        const whole = name === undefined || substring || filters.name.endsWith('…') ? null : name.replace(/\\s+/g, ' ').trim();
+        // Not for an empty name (an unset shell variable), nor a name a snapshot cut at 120 characters: it is only the
+        // start of one, and could equal another element's whole name.
+        const whole = !name || substring || (filters.name.length === 120 && filters.name.endsWith('…')) ? null : name.replace(/\\s+/g, ' ').trim();
         out.exact = whole === null ? [] : out.filter(el => nameOf(el).replace(/\\s+/g, ' ').trim().toLowerCase() === whole);
         return out;
       }

@@ -417,6 +417,7 @@ check "Page" -w loc click 'role=button[name="cancel order"]'
 check '"Cancel order"' -w loc eval 'window.co'
 fails 'matches 2 elements' -w loc click 'role=button[name*="cancel order"]'
 fails 'matches 2 elements' -w loc click 'role=button[name="cancel"]'
+fails 'matches [0-9]* elements' -w loc click 'role=button[name=""]'
 check "Page" -w loc click 'role=button[name="cancel order"] >> nth=0'
 check '"Do not cancel order"' -w loc eval 'window.co'
 check "Page" -w loc eval "() => { const b = document.createElement('button'); b.className = 'co'; b.textContent = 'Cancel order'; document.body.append(b) }"
