@@ -295,10 +295,18 @@ final class Workspace: Identifiable {
     /// window's list, and a route set while a page with iframes was open didn't reach them. Awaited, so a fetch the
     /// agent's next command starts already sees them.
     func applyRoutes() async {
-        // A tab not loaded yet gets them from the user script; running a script would start its web process.
-        for tab in tabs where tab.pendingURL == nil && !tab.unloaded {
-            for frame in [nil] + (await tab.subframes()).map(Optional.some) {
-                _ = try? await tab.webView.evaluateJavaScript(setRoutes + "0", in: frame, contentWorld: .page)
+        let setRoutes = setRoutes
+        // A tab not loaded yet gets them from the user script; running a script would start its web process. Each frame
+        // gets 2 s, all at once: a page stuck in a loop, or a popup closing, never answers.
+        await withTaskGroup(of: Void.self) { group in
+            for tab in tabs where tab.pendingURL == nil && !tab.unloaded && !tab.closed {
+                group.addTask { @MainActor in
+                    for frame in [nil] + (await tab.subframes()).map(Optional.some) {
+                        _ = try? await withTimeout(2, "routes") { [webView = tab.webView] in
+                            try await webView.evaluateJavaScript(setRoutes + "0", in: frame, contentWorld: .page)
+                        }
+                    }
+                }
             }
         }
     }
