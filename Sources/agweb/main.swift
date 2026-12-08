@@ -325,10 +325,10 @@ func secret(command: String?, file: String?) -> String {
         if cut { process.terminate() }
         process.waitUntilExit()
         guard cut || process.terminationReason == .exit && process.terminationStatus == 0 else {
-            // 127 is the shell's "command not found": it searched this process's PATH, which an agent's shell may set
-            // differently from the person's (pass in /opt/homebrew/bin).
+            // 127 is the shell's "command not found": /bin/sh searched the PATH agweb was started with, which can lack
+            // what an agent's shell finds by an alias or a login profile (pass in /opt/homebrew/bin, and its gpg).
             fail(process.terminationReason != .exit ? "--secret-cmd was killed"
-                 : process.terminationStatus == 127 ? "--secret-cmd exited with status 127, command not found: it runs with /bin/sh and this shell's PATH; give the command's full path (command -v pass)"
+                 : process.terminationStatus == 127 ? "--secret-cmd exited with status 127, command not found: it runs with /bin/sh and the PATH agweb was started with; set it in the command (PATH=/opt/homebrew/bin:$PATH pass show x)"
                  : "--secret-cmd exited with status \(process.terminationStatus)")
         }
     }
