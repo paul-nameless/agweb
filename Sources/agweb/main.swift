@@ -97,7 +97,8 @@ Targets: a snapshot ref (e12), role=button[name="Save"] or role=heading[level=1]
   show                          display this workspace's tab in the window (no activation; brings back a
                                 minimized or hidden window)
   ask <message> [target]        hand the tab to the person: a bar with Done over it, without taking focus; returns on
-                                Done, or when target/--text/--url appears (--timeout, default 600000 ms, up to 1 h)
+                                Done, or when target/--text/--url appears (refused if it already does; --timeout,
+                                default 600000 ms, up to 1 h)
   close                         close the workspace; a named profile keeps its logins
   list | tree                   every agent's workspaces, not just yours, as a tree: profile, workspaces, tabs, and when
                                 each was last used

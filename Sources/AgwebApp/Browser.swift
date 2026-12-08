@@ -1725,6 +1725,11 @@ final class Browser {
         let condition = condition(tab, target, options)
         // Before the window and bar show: an ask a queued close will stop must not bring them up.
         try checkStop(tab.workspace)
+        // It would end at once, the person never asked: 4 of 6 logged `ask --url` returned in under 60 ms so.
+        if let condition, try await condition.check() {
+            throw Failure("already true: \(condition.what), so the person would have nothing to do; ask for what their action changes, "
+                          + "or give no condition and they click Done")
+        }
         final class Flag { var on = false }
         let done = Flag()
         tab.asking = message
