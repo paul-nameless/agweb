@@ -150,3 +150,11 @@ private let page = """
     #expect(found.matches == 1)
     #expect(found.tree.contains("[ref=e1]") && found.tree.contains("and the rest of it"))
 }
+
+@Test func scopeRefIsTheContainersRef() {
+    #expect(PageScripts.scopeRef("e12 >> role=textbox") == "e12")
+    #expect(PageScripts.scopeRef(" e3>>input") == "e3")
+    #expect(PageScripts.scopeRef("e12") == nil)
+    #expect(PageScripts.scopeRef("#op >> e12") == nil)
+    #expect(PageScripts.scopeRef("e12 >> nth=0") == "e12")
+}

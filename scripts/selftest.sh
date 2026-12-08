@@ -512,6 +512,23 @@ check '^42$' -w ev --raw eval '(el) => el.value' 'input[data-pname="ident"]'
 check "Page" -w ev eval "() => { const b = document.createElement('button'); b.textContent = 'Long word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word'; document.body.append(b); }"
 check 'button "Long word word word word word word word word word word word word word word word word word word word word word word word…"' -w ev snapshot
 check '^BUTTON$' -w ev --raw eval '(el) => el.tagName' 'role=button[name="Long word word word word word word word word word word word word word word word word word word word word word word word…"]'
+# <container> >> <target> looks only inside the container, its shadow root or a same-origin frame: two rapi-doc
+# operations share their textbox and TRY names.
+check "Page" -w ev eval "() => { const h = document.createElement('div'); h.id = 'host2'; document.body.append(h); h.attachShadow({ mode: 'open' }).innerHTML = '<section id=op2><h2>GET /op2</h2><input data-pname=\\'ident\\'><button onclick=\"window.tried = 2\">TRY</button></section>'; document.querySelector('iframe').id = 'nest' }"
+fails 'matches 2 elements' -w ev click 'role=button[name="TRY"]'
+check "Page" -w ev click '#op2 >> role=button[name="TRY"]'
+check '^2$' -w ev --raw eval 'window.tried'
+check "Page" -w ev fill '#op2 >> [data-pname]' 7
+check '^7$' -w ev --raw eval '(el) => el.value' '#op2 >> input'
+check '^42$' -w ev --raw eval '(el) => el.value' '[data-pname] >> nth=0'
+check 'button "TRY"' -w ev snapshot '#host2 >> section'
+check "Page" -w ev click 'section >> nth=1 >> role=button'
+check "^Nested knob$" -w ev --raw eval '(el) => el.textContent' '#nest >> role=button[name="Nested knob"]'
+check "already true when wait started" -w ev wait '#op2 >> role=button'
+fails "now: no element matches #nope" -w ev wait '#nope >> role=button' --timeout=500
+fails "one container at most" -w ev click '#a >> #b >> #c'
+fails "is one element already" -w ev click '#op2 >> e1'
+fails "the target is empty" -w ev click ' >> role=button'
 check "closed" -w ev close
 }
 lanes="$lanes ev"
@@ -1037,6 +1054,9 @@ check "Page" -w xo type 90210
 check 'button "zip 90210"' -w xo click e5
 check "Page" -w xo eval "() => { const d = document.createElement('div'); d.id = 'xveil'; d.style = 'position:fixed;inset:0'; document.body.append(d) }"
 fails 'covered by <div#xveil>' -w xo click e5 --timeout=0
+# A cross-origin frame can't be a container: its elements go by their refs.
+fails "is a cross-origin frame; its elements are reached by their refs" -w xo click '#pay >> role=textbox'
+fails "e2 is in a cross-origin frame, where a container can't scope a target" -w xo click 'e2 >> role=textbox'
 check "Page" -w xo eval "() => pay.remove()"
 fails 'its frame reloaded or closed; take a new snapshot' -w xo click e5
 check "workspace xo closed" -w xo close

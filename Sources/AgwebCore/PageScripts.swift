@@ -2,11 +2,18 @@
 // isolated "agweb" content world, which shares the DOM with the page but not its globals, so the page cannot see or
 // clobber window.__agweb. The hooks, the shims, `evaluate` and the scripts reading the hooks' globals run in the page's.
 public enum PageScripts {
+    /// The ref a scoped target starts from (`e12 >> role=textbox`), which decides the frame it runs in.
+    public static func scopeRef(_ target: String) -> String? {
+        guard let range = target.range(of: #"^\s*e\d+\s*>>"#, options: .regularExpression) else { return nil }
+        return target[range].filter { $0 == "e" || $0.isNumber }
+    }
+
     /// Why an empty target fails; the page's `find` and the commands that read no target as the whole page share it.
     public static let emptyTarget = "the target is empty (an unset shell variable?); use a ref from snapshot (e12), role=…, text=… or CSS"
     /// Targets: a snapshot ref (`e12`), `role=button[name="Save"]` (name: case-insensitive substring, a whole-name match first), `text=Save`
     /// (substring) or `text="Save"` (exact), else a CSS selector. Several visible matches fail, so a click never lands
     /// on the wrong one; CSS with none visible takes the first hidden match (a styled control's native input).
+    /// `<container> >> <target>` looks only inside the container; `>> nth=N` picks one of several.
     /// An element keeps its ref while it lives. Every document numbers on from `refSeed` (the workspace's highest
     /// ref so far, a page back from the cache included), so a ref from another page fails instead of naming a
     /// different element. `doc` tells one document from the next at the same URL.
@@ -99,11 +106,11 @@ public enum PageScripts {
     };
     // A CSS selector's matches in the page; only when none of them shows, also those in every open shadow root and
     // same-origin frame, as Playwright's CSS reaches into them (a hidden copy in the page doesn't hide a shown one
-    // there). A selector stays within one root: target the input, not `host input` or `iframe input`.
-    const css = (selector) => {
-      const found = [...document.querySelectorAll(selector)];
+    // there). A selector stays within one root: `host >> input`, not `host input` or `iframe input`.
+    const css = (selector, roots = [document]) => {
+      const found = roots.flatMap(r => [...r.querySelectorAll(selector)]);
       if (found.some(visible)) return found;
-      for (const el of all(document)) {
+      for (const el of roots.flatMap(r => [...all(r)])) {
         let root = el.shadowRoot;
         if (!root && (el.tagName === 'IFRAME' || el.tagName === 'FRAME')) { try { root = el.contentDocument; } catch {} }
         if (root) for (const match of root.querySelectorAll(selector)) found.push(match);
@@ -113,7 +120,7 @@ public enum PageScripts {
     // A heading's level, as the snapshot prints it.
     const levelOf = (el) => /^H[1-6]$/.test(el.tagName) ? +el.tagName[1] : parseInt(el.getAttribute('aria-level'), 10) || 2;
     // Every visible element a role= or text= target matches.
-    const matchesOf = (target) => {
+    const matchesOf = (target, roots = [document]) => {
       if (target.startsWith('role=')) {
         // The name is a substring either way, but with name= a match whose whole name it is wins over the others
         // (findOne: "Cancel order" beside "Do not cancel order"); name*= asks for a substring only. [level=N] as a
@@ -133,7 +140,7 @@ public enum PageScripts {
           throw e;
         }
         const role = head[1], name = filters.name?.toLowerCase().replace(/…$/, ''); // a cut name copied from a snapshot
-        const out = [...all(document)].filter(el => roleOf(el) === role && visible(el) && (name === undefined || nameOf(el).toLowerCase().includes(name))
+        const out = roots.flatMap(r => [...all(r)]).filter(el => roleOf(el) === role && visible(el) && (name === undefined || nameOf(el).toLowerCase().includes(name))
           && (filters.level === undefined || levelOf(el) === +filters.level));
         // Not for an empty name (an unset shell variable), nor a name a snapshot cut at 120 characters: it is only the
         // start of one, and could equal another element's whole name.
@@ -150,7 +157,7 @@ public enum PageScripts {
         return exact ? t === text : t.toLowerCase().includes(text);
       };
       // The innermost elements holding the text, not every ancestor of them.
-      return [...all(document)].filter(el => !['SCRIPT', 'STYLE', 'HEAD', 'TITLE'].includes(el.tagName) && has(el) && visible(el) && ![...el.children].some(has));
+      return roots.flatMap(r => [...all(r)]).filter(el => !['SCRIPT', 'STYLE', 'HEAD', 'TITLE'].includes(el.tagName) && has(el) && visible(el) && ![...el.children].some(has));
     };
     const label = (el) => `${roleOf(el) || el.tagName.toLowerCase()} ${JSON.stringify(nameOf(el) || clean(el.innerText).slice(0, 40))}${roleOf(el) === 'heading' ? ` [level=${levelOf(el)}]` : ''} [ref=${refOf(el)}]`;
     const list = (els) => els.slice(0, 5).map(label).join('; ') + (els.length > 5 ? `; and ${els.length - 5} more` : '');
@@ -170,22 +177,68 @@ public enum PageScripts {
       if (!els.length) return '';
       return `; CSS matches ${attr} as the page writes it (${JSON.stringify(els[0].getAttribute(attr))}), not the resolved URL: ${list(els)}`;
     };
-    // `<target> >> nth=N` picks one of several matches, counting from 0; -1 is the last.
-    const find = (target) => {
-      const nth = /^(.*?)\\s*>>\\s*nth=(-?\\d+)$/.exec(target);
-      // Usually an unset shell variable (`fill "$REF" x`); querySelectorAll('') would only say "invalid selector".
-      if (!(nth ? nth[1] : target).trim()) {
-        const e = new Error(`invalid selector ${JSON.stringify(target)}: \(emptyTarget)`);
-        e.name = 'SyntaxError';
-        throw e;
+    // `<target> >> nth=N` picks one of several matches, counting from 0; -1 is the last. `<container> >> <target>`
+    // looks only inside the container (its shadow root, or a same-origin frame's document): two rapi-doc operations
+    // share their textbox and TRY names. The container may take its own nth.
+    const syntax = (message) => { const e = new Error(`invalid selector ${message}`); e.name = 'SyntaxError'; return e; };
+    // Split at each >> outside quotes; an unquoted text= takes the rest, as text=Home >> Products always meant.
+    const parts = (target) => {
+      const out = [];
+      let start = 0, quote = null;
+      for (let i = 0; i < target.length; i++) {
+        const c = target[i];
+        if (quote) { if (c === quote) quote = null; continue; }
+        if (c === '"' || c === "'") { quote = c; continue; }
+        if (c !== '>' || target[i + 1] !== '>') continue;
+        out.push(target.slice(start, i).trim());
+        start = i + 2;
+        i++;
+        if (/^text=(?!")/.test(target.slice(start).trimStart())) break;
       }
-      if (!nth) return findOne(target);
-      const els = /^(role|text)=/.test(nth[1]) ? matchesOf(nth[1]) : css(nth[1]);
-      const el = els.at(Number(nth[2]));
-      if (!el) throw new Error(`no visible element matches ${target}: ${nth[1]} matches ${els.length}`);
+      out.push(target.slice(start).trim());
+      return out;
+    };
+    const pick = (els, nth, target, part) => {
+      const el = els.at(Number(nth));
+      if (!el) throw new Error(`no visible element matches ${target}: ${part} matches ${els.length}`);
       return el;
     };
-    const findOne = (target) => {
+    const several = (part, nth, target, roots) => pick(/^(role|text)=/.test(part) ? matchesOf(part, roots) : css(part, roots), nth, target, part);
+    const find = (target) => {
+      // A final nth first, as always: role=button[name=Don't] >> nth=0 has an apostrophe that reads as a quote.
+      const end = /^(.*?)\\s*>>\\s*nth=(-?\\d+)$/.exec(target);
+      const rest = end ? end[1] : target;
+      // Usually an unset shell variable (`fill "$REF" x`); querySelectorAll('') would only say "invalid selector".
+      const empty = () => syntax(`${JSON.stringify(target)}: \(emptyTarget)`);
+      if (!rest.trim()) throw empty();
+      const steps = [];
+      for (const part of /^text=(?!")/.test(rest.trimStart()) ? [rest.trim()] : parts(rest)) {
+        const n = /^nth=(-?\\d+)$/.exec(part);
+        if (!n) { steps.push({ part }); continue; }
+        if (!steps.length || steps.at(-1).nth !== undefined) throw syntax(`${target}: nth=N follows a target, once`);
+        steps.at(-1).nth = n[1];
+      }
+      if (end) {
+        if (steps.at(-1).nth !== undefined) throw syntax(`${target}: nth=N follows a target, once`);
+        steps.at(-1).nth = end[2];
+      }
+      if (steps.some(s => !s.part)) throw empty();
+      if (steps.length > 2) throw syntax(`${target}: one container at most (<container> >> <target>); start from a ref inside it`);
+      if (steps.length === 1) return steps[0].nth === undefined ? findOne(steps[0].part) : several(steps[0].part, steps[0].nth, target);
+      const [outer, inner] = steps;
+      if (/^e\\d+$/.test(inner.part)) throw syntax(`${target}: ${inner.part} is one element already; use it alone, or as the container`);
+      if (/^e\\d+$/.test(outer.part) && outer.nth !== undefined) throw syntax(`${target}: ${outer.part} is one element already; drop its nth`);
+      const box = outer.nth === undefined ? findOne(outer.part) : several(outer.part, outer.nth, target);
+      let roots;
+      if (box.tagName === 'IFRAME' || box.tagName === 'FRAME') {
+        let doc = null; try { doc = box.contentDocument; } catch {}
+        if (!doc) throw syntax(`${target}: ${outer.part} is a cross-origin frame; its elements are reached by their refs (snapshot lists them)`);
+        roots = [doc];
+      } else roots = box.shadowRoot ? [box, box.shadowRoot] : [box];
+      return inner.nth === undefined ? findOne(inner.part, roots, target) : several(inner.part, inner.nth, target, roots);
+    };
+    // `roots`: a container's (find); `shown` is the target as typed, for the messages.
+    const findOne = (target, roots = [document], shown = target) => {
       if (/^e\\d+$/.test(target)) {
         const el = W.refs.get(target)?.deref();
         // An element of an iframe that navigated away stays connected to its old document, which has no window.
@@ -196,26 +249,26 @@ public enum PageScripts {
         // Only shown matches count, as a page often keeps a hidden copy first (a collapsed quick-login form); with none
         // shown, the first hidden one, for eval and snapshot. Several shown fail, as role and text do: picking the first
         // clicked a "view" link's neighbour, "undo checkout", and Playwright's locators are strict too.
-        const els = css(target), shown = els.filter(visible);
-        if (!els.length) throw new Error(`no element matches ${target}` + urlHint(target));
+        const els = css(target, roots), showing = els.filter(visible);
+        if (!els.length) throw new Error(`no element matches ${shown}` + (roots[0] === document ? urlHint(target) : ''));
         // nth counts the hidden ones too, so with any hidden each listed match says its own.
-        if (shown.length > 1) {
-          const named = els.length === shown.length ? list(shown)
-            : shown.slice(0, 5).map(el => `${label(el)} (nth=${els.indexOf(el)})`).join('; ') + (shown.length > 5 ? `; and ${shown.length - 5} more` : '');
-          throw new Error(`${target} matches ${shown.length} elements: ${named}. Be more specific, use a ref from snapshot, or add >> nth=${els.length === shown.length ? 0 : 'N as listed'}`);
+        if (showing.length > 1) {
+          const named = els.length === showing.length ? list(showing)
+            : showing.slice(0, 5).map(el => `${label(el)} (nth=${els.indexOf(el)})`).join('; ') + (showing.length > 5 ? `; and ${showing.length - 5} more` : '');
+          throw new Error(`${shown} matches ${showing.length} elements: ${named}. Be more specific, use a ref from snapshot, or add >> nth=${els.length === showing.length ? 0 : 'N as listed'}`);
         }
-        return shown[0] ?? els[0];
+        return showing[0] ?? els[0];
       }
-      const matches = matchesOf(target);
+      const matches = matchesOf(target, roots);
       if (matches.length === 0) {
         // A near miss: the elements of that role and their names, so the next try needs no snapshot.
         const role = /^role=([\\w-]+)/.exec(target)?.[1];
-        const near = role ? [...all(document)].filter(el => roleOf(el) === role && visible(el)) : [];
-        throw new Error(`no visible element matches ${target}` + (near.length ? `; visible ${role}s: ${list(near)}` : ''));
+        const near = role ? roots.flatMap(r => [...all(r)]).filter(el => roleOf(el) === role && visible(el)) : [];
+        throw new Error(`no visible element matches ${shown}` + (near.length ? `; visible ${role}s: ${list(near)}` : ''));
       }
       if (matches.length > 1 && matches.exact?.length === 1) return matches.exact[0];
       if (matches.length > 1) {
-        throw new Error(`${target} matches ${matches.length} elements: ${list(matches)}. Be more specific, use a ref from snapshot, or add >> nth=0`);
+        throw new Error(`${shown} matches ${matches.length} elements: ${list(matches)}. Be more specific, use a ref from snapshot, or add >> nth=0`);
       }
       return matches[0];
     };

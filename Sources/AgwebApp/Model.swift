@@ -1656,6 +1656,11 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// `timeout`: a script sent to a page as it is replaced can get no answer at all; polls use a short one.
     func call(_ body: String, _ arguments: [String: Any] = [:], world: WKContentWorld? = nil, frame: Frame? = nil, timeout: Double = 30) async throws -> String {
         let world = world ?? Tab.agentWorld
+        // A container ref inside a cross-origin frame: the script would run in the page, which can't see it.
+        if frame == nil, let scoped = ["target", "from", "to"].lazy.compactMap({ arguments[$0] as? String }).first(where: { PageScripts.scopeRef($0).map { self.frameRefs[$0] != nil } ?? false }),
+           let ref = PageScripts.scopeRef(scoped) {
+            throw Failure("invalid selector \(scoped): \(ref) is in a cross-origin frame, where a container can't scope a target; snapshot \(ref) and use the refs inside it")
+        }
         let info = (frame ?? (arguments["target"] as? String).flatMap { frameRefs[$0] })?.info
         var arguments = arguments
         if arguments["refSeed"] == nil { arguments["refSeed"] = workspace.refSeed }
