@@ -3,7 +3,7 @@
 
 Run by hand before a release, on a quiet Mac (not in CI: timings need one, and the baseline is this Mac's):
 
-    A=$(CC=/usr/bin/clang scripts/build.sh --test /tmp/agw-bench) && AGWEB_CLI=$A scripts/bench.py [--save] [--playwright]
+    A=$(CC=/usr/bin/clang scripts/build.sh --test /tmp/agw-bench) && AGWEB_CLI=$A scripts/bench.py [--save]
 
 Pages: like rapi-doc's API docs (nested shadow roots, a 165,000-line snapshot), 54,000 elements of form controls,
 a long article, a 10,000-row table. Each page gets a fresh instance, quit after its cases, so a case's memory is
@@ -14,16 +14,13 @@ AGWEB_INSTANT=1: the pointer and typing don't move at a person's pace.
 A case is flagged SLOWER past 125% of its baseline time plus 0.02 s, MORE RAM when the memory it adds (its peak over
 the instance's size before it) is 100 MB over the baseline's, and FAILED when any run exits non-zero; the exit status
 counts the flags. --save writes this run as the baseline
-(scripts/bench-baseline.json), which a failed run can't be. --playwright also times playwright-cli's snapshot of the
-rapi-doc page (its own session, headless), for comparison only: it is never flagged.
+(scripts/bench-baseline.json), which a failed run can't be.
 """
 import ctypes, http.server, json, os, platform, shutil, signal, socketserver, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASELINE = os.path.join(HERE, "bench-baseline.json")
 RUNS = 3
-SESSION = "agweb-bench"
-PLAYWRIGHT = "playwright-cli snapshot (rapidoc, 165k lines)"
 
 RAPIDOC = """<!doctype html><title>rapidoc</title><style>.op{margin:8px;border:1px solid #ccc;padding:4px} .p{cursor:pointer}</style>
 <rapi-doc></rapi-doc><script>
@@ -93,20 +90,8 @@ def processes(pids=None):
 
 
 def members(table, owner):
-    """agweb (an app pid): the app and what macOS counts as its. Playwright: the daemon of our session and the
-    browser under it. The CLI call itself is left out of both; its CPU comes from wait4."""
-    if isinstance(owner, int):
-        return {pid for pid in table if pid == owner or responsible(pid) == owner}
-    me = os.getpid()
-    keep = {pid for pid, row in table.items() if SESSION in row[3] and row[0] != me and f"-s={SESSION}" not in row[3]}
-    grew = True
-    while grew:
-        grew = False
-        for pid, row in table.items():
-            if row[0] in keep and pid not in keep:
-                keep.add(pid)
-                grew = True
-    return keep
+    """The app (its pid) and what macOS counts as its. The CLI call itself is left out; its CPU comes from wait4."""
+    return {pid for pid in table if pid == owner or responsible(pid) == owner}
 
 
 def measure(owner, command, env, cwd):
@@ -192,10 +177,10 @@ def stop(*_):
 
 
 def main():
-    unknown = [a for a in sys.argv[1:] if a not in ("--save", "--playwright")]
+    unknown = [a for a in sys.argv[1:] if a != "--save"]
     if unknown:
-        sys.exit(f"unknown option {unknown[0]}; use --save, --playwright")
-    save, with_playwright = "--save" in sys.argv, "--playwright" in sys.argv
+        sys.exit(f"unknown option {unknown[0]}; use --save")
+    save = "--save" in sys.argv
     cli = os.environ.get("AGWEB_CLI", "")
     plist = os.path.join(os.path.dirname(os.path.realpath(cli or "/")), "..", "Info.plist")
     info = lambda key: subprocess.run(["plutil", "-extract", key, "raw", plist], capture_output=True, text=True).stdout.strip()
@@ -203,8 +188,6 @@ def main():
     # the person's app must never start a second instance of itself.
     if not info("CFBundleIdentifier").endswith(".test"):
         sys.exit("use a test build: A=$(CC=/usr/bin/clang scripts/build.sh --test /tmp/agw-bench) && AGWEB_CLI=$A scripts/bench.py")
-    if with_playwright and not shutil.which("playwright-cli"):
-        sys.exit("--playwright needs playwright-cli on PATH")
     agweb = os.path.realpath(cli)
     binary = os.path.dirname(os.path.dirname(agweb)) + "/MacOS/"
     running = lambda: set(subprocess.run(["pgrep", "-f", binary], capture_output=True, text=True).stdout.split())
@@ -213,7 +196,7 @@ def main():
     work = tempfile.mkdtemp(prefix="agwb-", dir="/tmp")  # short: the socket path inside the root caps near 104 bytes
     root = os.path.join(work, "r")
     suite = "agweb.root" + root.replace("/", "_")  # Agweb.settingsSuite
-    server, app, results, playwright_open = None, None, {}, False
+    server, app, results = None, None, {}
     try:
         signal.signal(signal.SIGTERM, stop)
         signal.signal(signal.SIGHUP, stop)
@@ -256,21 +239,11 @@ def main():
                 raise SystemExit(f"could not close {page}: {(closed.stdout + closed.stderr).strip()}")
             quit_instance(agweb, root, ours)
             app = None
-        if with_playwright:
-            playwright_open = True
-            opened = subprocess.run(["playwright-cli", f"-s={SESSION}", "open", f"{base}/rapidoc.html"], cwd=work, capture_output=True, text=True)
-            if opened.returncode != 0:  # comparison only: agweb's results still count
-                results[PLAYWRIGHT] = {"s": 0, "cpu": 0, "mb": 0, "added": 0, "error": "could not open the page: " + (opened.stdout + opened.stderr).strip()[-200:]}
-            else:
-                time.sleep(2)
-                results[PLAYWRIGHT] = case_result("playwright", lambda r: ["playwright-cli", f"-s={SESSION}", "snapshot"], dict(os.environ), work)
     except KeyboardInterrupt:
         results = None
     finally:
         for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):  # a second Ctrl-C mustn't cut the cleanup short
             signal.signal(sig, signal.SIG_IGN)
-        if playwright_open:
-            subprocess.run(["playwright-cli", f"-s={SESSION}", "close"], cwd=work, capture_output=True)
         quit_instance(agweb, root, ours)  # also when this run never found its instance
         if server:
             server.shutdown()
@@ -299,27 +272,24 @@ def report(results, save, commit):
         marks = []
         if r["error"]:
             marks.append("FAILED: " + r["error"])
-        if case != PLAYWRIGHT:  # for comparison only
-            if "s" in was and r["s"] > was["s"] * 1.25 + 0.02:
-                marks.append("SLOWER")
-            if "added" in was and r["added"] > was["added"] + 100:
-                marks.append("MORE RAM")
-            flags += bool(marks)
+        if "s" in was and r["s"] > was["s"] * 1.25 + 0.02:
+            marks.append("SLOWER")
+        if "added" in was and r["added"] > was["added"] + 100:
+            marks.append("MORE RAM")
+        flags += bool(marks)
         then = f"{was['s']:.2f} s / {was.get('added', '?')} MB" if "s" in was else "-"
         print(f"| {case} | {r['s']:.2f} s | {r['cpu']:.2f} s | {r['mb']} MB ({r['added']:+d}) | {then} | {', '.join(marks)} |")
-    missing = [case for case in old if case not in results and case != PLAYWRIGHT]
+    missing = [case for case in old if case not in results]
     if missing:
         print(f"\nIn the baseline but not run: {', '.join(missing)}")
     if baseline:
         print(f"\nBaseline: {baseline.get('commit', '?')} on {baseline.get('date', '?')}, {baseline.get('machine', '?')}"
               + ("" if baseline.get("machine") == machine else f"; this Mac is {machine}, so compare with care"))
     if save:
-        if any(r["error"] for case, r in results.items() if case != PLAYWRIGHT):
+        if any(r["error"] for r in results.values()):
             sys.exit("not saved: a case failed")
         if not commit or commit.endswith("-dirty"):
             sys.exit(f"not saved: build from a committed tree (this build is {commit or 'unstamped'})")
-        if (PLAYWRIGHT not in results or results[PLAYWRIGHT]["error"]) and PLAYWRIGHT in old:
-            results[PLAYWRIGHT] = old[PLAYWRIGHT]
         results = {case: {k: v for k, v in r.items() if k != "error"} for case, r in results.items()}
         with open(BASELINE, "w") as f:
             json.dump({"commit": commit or "?", "date": time.strftime("%Y-%m-%d"), "machine": machine, "cases": results}, f, indent=1)

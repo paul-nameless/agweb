@@ -140,12 +140,6 @@
    "cpu": 0.259,
    "mb": 1565,
    "added": 69
-  },
-  "playwright-cli snapshot (rapidoc, 165k lines)": {
-   "s": 2.781,
-   "cpu": 3.639,
-   "mb": 2905,
-   "added": 406
   }
  }
 }
