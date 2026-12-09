@@ -252,8 +252,8 @@ struct SettingsPage: View {
     private var appearance: [Group] {
         [Group(id: "text", symbol: "textformat.size", title: "Text", rows: [
             Row(id: "size", symbol: "textformat", title: "Text size", detail: "Sidebar and dashboard. ⌘+ and ⌘− zoom a page.",
-                control: AnyView(Picker("", selection: $textSize) { ForEach(TextSize.allCases, id: \.self) { Text($0.title).tag($0) } }
-                    .pickerStyle(.segmented).labelsHidden().fixedSize())),
+                control: AnyView(SegmentedPicker(label: "Text size", selection: $textSize,
+                                                 options: TextSize.allCases.map { ($0.title, $0) }).fixedSize())),
          ]),
          Group(id: "sidebar", symbol: "sidebar.left", title: "Sidebar", rows: [
             Row(id: "back", symbol: "chevron.left", title: "Back", control: toggle($showBack)),
@@ -342,6 +342,79 @@ struct SettingsPage: View {
 private struct PageTitle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 10) { configuration.icon.foregroundStyle(.secondary); configuration.title }
+    }
+}
+
+/// AppKit's segmented control directly: SwiftUI's `.pickerStyle(.segmented)` calls
+/// `accessibilitySetOverrideValue:forAttribute:` on each `NSAccessibilitySegment` during layout, which throws
+/// `NSAccessibilityException` (`"AXIsElement" attribute unsupported`) and crashes the app on macOS 27.0.1 (26A434),
+/// even with a non-empty picker label.
+private struct SegmentedPicker<Value: Equatable>: NSViewRepresentable {
+    let label: String
+    @Binding var selection: Value
+    let options: [(String, Value)]
+
+    func makeCoordinator() -> Coordinator { Coordinator(options: options, selection: $selection) }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: options.map(\.0), trackingMode: .selectOne,
+                                         target: context.coordinator, action: #selector(Coordinator.changed(_:)))
+        control.segmentStyle = .automatic
+        apply(to: control, context: context)
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.options = options
+        context.coordinator.selection = $selection
+        apply(to: control, context: context)
+    }
+
+    private func apply(to control: NSSegmentedControl, context: Context) {
+        let size: NSControl.ControlSize = switch context.environment.controlSize {
+        case .mini: .mini
+        case .small: .small
+        case .large: .large
+        default: .regular
+        }
+        var needsLayout = false
+        if control.controlSize != size {
+            control.controlSize = size
+            control.font = .systemFont(ofSize: NSFont.systemFontSize(for: size))
+            needsLayout = true
+        }
+        if control.segmentCount != options.count {
+            control.segmentCount = options.count
+            needsLayout = true
+        }
+        for (i, option) in options.enumerated() where control.label(forSegment: i) != option.0 {
+            control.setLabel(option.0, forSegment: i)
+            needsLayout = true
+        }
+        if control.isEnabled != context.environment.isEnabled { control.isEnabled = context.environment.isEnabled }
+        // Don't read control.accessibilityLabel() before setting it: querying an unset AXDescription on
+        // NSSegmentedControl raises a swallowed NSAccessibilityException.
+        if context.coordinator.label != label {
+            control.setAccessibilityLabel(label)
+            context.coordinator.label = label
+        }
+        let selected = options.firstIndex { $0.1 == selection } ?? -1
+        if control.selectedSegment != selected { control.selectedSegment = selected }
+        if needsLayout { control.invalidateIntrinsicContentSize() }
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var options: [(String, Value)]
+        var selection: Binding<Value>
+        var label: String?
+        init(options: [(String, Value)], selection: Binding<Value>) {
+            self.options = options
+            self.selection = selection
+        }
+        @objc func changed(_ sender: NSSegmentedControl) {
+            let i = sender.selectedSegment
+            if options.indices.contains(i) { selection.wrappedValue = options[i].1 }
+        }
     }
 }
 

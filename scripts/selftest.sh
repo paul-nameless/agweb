@@ -1514,10 +1514,15 @@ check '"dashboard":false' list --json
 # The whole window, for debugging agweb (not in help): one pixel per point, as page screenshots.
 check "### Screenshot" screenshot --window --filename="$dir/window.png"
 [ "$(sips -g pixelWidth "$dir/window.png" 2>/dev/null | awk '/pixelWidth/ {print $2}')" -gt 400 ] || fail "screenshot --window wrote no picture"
-# The Settings tab by its address, as ⌘, opens it; then an agent's tab in front again, so agents' tabs show as before.
+# The Settings tab by its address, as ⌘, opens it; screenshot forces Appearance (and its segmented Text size picker) to
+# lay out and render before switching sections, then confirm the instance still answers and put an agent's tab back.
 check "Settings shown (appearance)" open agweb://settings/appearance
+check "### Screenshot" screenshot --window --filename="$dir/settings.png"
+[ "$(sips -g pixelWidth "$dir/settings.png" 2>/dev/null | awk '/pixelWidth/ {print $2}')" -gt 400 ] || fail "screenshot --window on Settings wrote no picture"
 check "Settings shown (general)" goto agweb://settings
+check "Settings shown (passkeys)" goto agweb://settings/passkeys
 fails "no Settings section bogus" goto agweb://settings/bogus
+check '"ok":true' list --json
 check "Page" -w beta show
 
 echo "== config: a workspace's, a profile's and the global values, the narrowest winning; the back/forward cache restores a page with its state, autoplay lets pages start sound, images off blocks a page's images; with the cache off, back onto a form's result doesn't send it again"
