@@ -435,6 +435,17 @@ check "Page" -w loc check '#r2'
 check '\[true,true\]' -w loc eval '[cb.checked, r2.checked]'
 check "Page" -w loc check 'role=radio >> nth=0'
 check '\[true,false\]' -w loc eval '[r1.checked, r2.checked]'
+# Angular Material's shape: the label is for= an input beside it, its text in a span; check follows it to the input.
+# A link in a label isn't its checkbox: a click there follows the link.
+check "Page" -w loc eval "() => document.body.insertAdjacentHTML('afterbegin', '<div><input type=checkbox id=mat><label for=mat><span>Include Inactive</span> <a href=#terms>Terms</a></label></div>')"
+check "Page" -w loc check 'text=Include Inactive'
+check 'true' -w loc eval 'mat.checked'
+check "Page" -w loc check 'text=Include Inactive'
+check 'true' -w loc eval 'mat.checked'
+fails "is not a checkbox" -w loc check 'text=Terms'
+check "Page" -w loc uncheck 'text=Include Inactive'
+check 'false' -w loc eval 'mat.checked'
+check "Page" -w loc eval "() => mat.parentElement.remove()"
 check "Page" -w loc check 'input[type=radio] >> nth=-1'
 check "already true" -w loc wait 'role=button[name*="press"]'
 fails "type takes only the text" -w loc type '#q' hello

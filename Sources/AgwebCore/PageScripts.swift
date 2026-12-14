@@ -829,16 +829,23 @@ public enum PageScripts {
     return enough(await shown()) ? 'scrolled' : 'scrolled, but it is still not all in view: something clips or covers it';
     """
 
-    /// Whether a checkbox, radio or ARIA switch is checked; "none" for anything else.
+    /// Whether a checkbox, radio or ARIA switch is checked; "none" for anything else. Text in a label stands for the
+    /// label's control, as in Playwright: Angular Material's label is `for=` an input beside it, and a click on the
+    /// text toggles it. Not from a link, button or field in the label, as Playwright skips them too: a click there
+    /// doesn't reach the label, and `check 'text=Terms'` would follow the link.
     public static let checkedState = find + """
     const el = find(target);
-    if (el.tagName === 'INPUT' && ['checkbox', 'radio'].includes(el.type)) return el.checked ? 'checked' : 'unchecked';
-    if (['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(el.getAttribute('role'))) {
-      return el.getAttribute('aria-checked') === 'true' ? 'checked' : 'unchecked';
-    }
-    const inner = el.querySelector?.('input[type=checkbox], input[type=radio]');
-    if (inner) return inner.checked ? 'checked' : 'unchecked';
-    return 'none';
+    const state = (e) => {
+      if (!e) return null;
+      if (e.tagName === 'INPUT' && ['checkbox', 'radio'].includes(e.type)) return e.checked ? 'checked' : 'unchecked';
+      if (['checkbox', 'radio', 'switch', 'menuitemcheckbox', 'menuitemradio'].includes(e.getAttribute('role'))) {
+        return e.getAttribute('aria-checked') === 'true' ? 'checked' : 'unchecked';
+      }
+      const inner = e.querySelector?.('input[type=checkbox], input[type=radio]');
+      return inner ? (inner.checked ? 'checked' : 'unchecked') : null;
+    };
+    const own = el.matches?.('a, input, textarea, button, select, option, optgroup, [role=link], [role=button], [role=checkbox], [role=radio]') || el.isContentEditable;
+    return state(el) ?? (own ? null : state(el.closest?.('label')?.control)) ?? 'none';
     """
 
     /// Tags the element so a page-world script can find it; JS objects don't cross content worlds, DOM state does.
