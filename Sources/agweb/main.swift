@@ -207,6 +207,10 @@ while let arg = input.popFirst() {
     } else if arg.hasPrefix("--"), let name = arg.dropFirst(2).split(separator: "=", maxSplits: 1).first,
               name.first?.isLetter == true {
         fail(Commands.unknownOption(String(name)))
+    } else if positional.isEmpty, let name = short[String(arg.prefix(2))], arg.dropFirst(2).first == " " {
+        // `W="-w x"; agweb $W ...`: zsh doesn't split a variable, and the whole would read as an unknown command. Failing
+        // rather than splitting it: `W="-w x --raw"` arrives as one argument too.
+        fail("\(arg.debugDescription) came as one argument (zsh doesn't split a variable): pass \(arg.prefix(2)) and the \(name) name apart" + (name == "workspace" ? ", or export AGWEB_WORKSPACE" : ""))
     } else {
         positional.append(arg)
     }

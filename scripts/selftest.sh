@@ -464,6 +464,7 @@ check "Page" -w loc eval "() => ['soon', 'never', 'locked'].forEach(id => docume
 check "Page" -w loc uncheck '#cb'
 check 'false' -w loc eval 'cb.checked'
 fails "not a checkbox" -w loc check '#b'
+fails 'came as one argument .*export AGWEB_WORKSPACE' "-w loc" snapshot
 check "Page" -w loc select '#s' One
 fails "not a <select>" -w loc select '#q' x
 check "context menu suppressed" -w loc click '#b' right
