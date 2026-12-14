@@ -270,6 +270,7 @@ public enum Snapshot {
             out += json
             if let note { notes.append(" " + note) }
         }
-        return out + line[i...] + notes.joined()
+        out += line[i...]
+        return out + notes.joined()
     }
 }
