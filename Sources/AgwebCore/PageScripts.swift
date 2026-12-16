@@ -717,6 +717,11 @@ public enum PageScripts {
     return JSON.stringify({ page, hidden: scroller ? scroller.scrollHeight - scroller.clientHeight : 0, scrollerHeight: scroller?.clientHeight ?? 0 });
     """
 
+    /// Two frames for layout and paint to catch up after a resize or scroll. A page in a minimized or hidden window draws
+    /// no frames (and may go hidden mid-shot), so a timer ends the wait: 100 ms when hidden, as takeSnapshot lays the page
+    /// out and paints it anyway, otherwise 1 s.
+    public static let twoFrames = "await new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, document.hidden ? 100 : 1000); });"
+
     /// After the view grew to the page's height: waits up to 2 s for the lazy frames and images `shotStart` found, then a
     /// moment for what their scripts draw; the number still loading, and the page's height then.
     public static let shotLazy = """
@@ -740,7 +745,7 @@ public enum PageScripts {
     if (!lazy.length) return JSON.stringify({ left: 0 });
     await Promise.race([Promise.all(lazy.map(l => l.loaded)), new Promise(r => setTimeout(r, 2000))]);
     await new Promise(r => setTimeout(r, 300));
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    \(twoFrames)
     // The page's height now: an image without a set size grows it as it loads.
     return JSON.stringify({ left: lazy.filter(l => !l.done && l.el.isConnected).length, page: page() });
     """
@@ -759,7 +764,7 @@ public enum PageScripts {
     public static let shotElement = find + pageScrolls + """
     const el = find(target);
     el.scrollIntoView({ block: 'start', inline: 'nearest', behavior: 'instant' });
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    \(twoFrames)
     const r = rectOf(el), view = el.ownerDocument.defaultView;
     let top = Math.max(r.local.top, 0), bottom = Math.min(r.local.bottom, view.innerHeight);
     for (let a = el.parentElement ?? el.getRootNode().host; a; a = a.parentElement ?? a.getRootNode().host) {
@@ -773,7 +778,7 @@ public enum PageScripts {
 
     /// After a tall screenshot: the view is back, so the scroll positions `shotStart` kept go back too.
     public static let shotEnd = """
-    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    \(twoFrames)
     for (const [el, left, top] of globalThis.agwebShot?.scrolled ?? []) el.scrollTo({ left, top, behavior: 'instant' });
     delete globalThis.agwebShot;
     return 'ok';

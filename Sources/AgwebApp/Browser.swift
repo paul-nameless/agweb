@@ -1511,7 +1511,6 @@ final class Browser {
     /// four times the image tokens for sharper glyphs (Claude Code passes a 2160×1536 viewport through whole, about 4,300
     /// tokens), and its pixel positions are twice mousemove's CSS ones.
     private func screenshot(_ tab: Tab, target: String?, fullPage: Bool, fullResolution: Bool) async throws -> (image: NSImage, note: String?) {
-        if windowHidden { throw Failure(MainWindow.notRendering(mainWindow.window)) }
         let scale = tab.webView.pageZoom * tab.webView.magnification
         let cap = 16_384.0
         func numbers(_ json: String) throws -> [String: Double] {
@@ -1524,7 +1523,7 @@ final class Browser {
         func grow(_ size: CGSize) async throws {
             grown = true
             mainWindow.setSize(tab.webView, CGSize(width: size.width * scale, height: size.height * scale), centered: tab.phone != nil)
-            _ = try await tab.call("await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return 'ok'")
+            _ = try await tab.call(PageScripts.twoFrames + " return 'ok'")
         }
         func shot(_ rect: CGRect) async throws -> NSImage {
             let config = WKSnapshotConfiguration()
@@ -2432,8 +2431,8 @@ final class Browser {
         var page = "- URL: \(tab.currentURL)\n- Title: \(tab.currentTitle)"
         if let note { page += "\n- Note: \(note)" }
         if windowHidden {
-            page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (agweb show brings it back: only if they said to)"
-                : "the window is closed; pages are frozen between commands (agweb show)")
+            page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (animations and lazy loading wait), screenshots still work (agweb show brings it back if they want to see it)"
+                : "the window is closed; pages are frozen between commands, screenshots still work (agweb show)")
         }
         if tab.unreadErrors > 0 {
             page += "\n- Console: \(tab.unreadErrors) new error\(tab.unreadErrors == 1 ? "" : "s") (agweb console error)"

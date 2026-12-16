@@ -169,11 +169,12 @@ final class MainWindow: NSObject, NSWindowDelegate {
     func windowDidResignKey(_ notification: Notification) { closePalette(restore: false) }
     func windowDidResize(_ notification: Notification) { saveFrame() }
 
-    /// Closed (ordered out), minimized or hidden windows don't render, so snapshots and recordings get nothing.
+    /// Closed (ordered out), minimized or hidden windows don't draw: a window shot gets nothing and recordings pause. A
+    /// page's screenshot still works, since takeSnapshot paints a hidden page itself.
     static func isRendering(_ window: NSWindow) -> Bool { window.isVisible && !window.isMiniaturized }
     /// Why pages aren't rendering and what to do: a window the person minimized or hid is theirs to bring back.
     static func notRendering(_ window: NSWindow) -> String {
-        putAway(window) ? "the person minimized or hid the window, so pages are not rendering; ask them to bring it back, or run agweb show only if they said to"
+        putAway(window) ? "the person minimized or hid the window, so pages are not rendering; ask them to bring it back, or run agweb show if they want it shown"
             : "the window is closed, so pages are not rendering; run: agweb show"
     }
 
