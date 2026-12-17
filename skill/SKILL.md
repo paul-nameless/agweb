@@ -167,7 +167,7 @@ agweb -w t geolocation 48.8584 2.2945 # navigator.geolocation answers with it (-
 agweb -w t media off # and geolocation off
 ```
 
-Open pages get them at once (iframes after a reload). Without them a page is refused camera, mic and location. Events show each request.
+Open pages get them at once (iframes after a reload), but a page that checked for a camera or mic as it loaded (`navigator.mediaDevices`) needs `reload`: set `media` before `open`. Without them a page is refused camera, mic and location. Events show each request.
 
 **Recording a demo.**
 
