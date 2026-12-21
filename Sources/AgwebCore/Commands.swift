@@ -1,6 +1,6 @@
 public enum Commands {
     public static let all = [
-        "open", "goto", "reload", "go-back", "go-forward", "history", "snapshot", "find", "markdown", "click", "dblclick", "check", "uncheck", "drag",
+        "open", "goto", "reload", "go-back", "go-forward", "history", "snapshot", "find", "markdown", "links", "click", "dblclick", "check", "uncheck", "drag",
         "hover", "mousemove", "mousedown", "mouseup", "mousewheel", "fill", "select", "type", "press", "keydown", "keyup",
         "upload", "download", "eval", "highlight", "scroll-into-view", "screenshot", "pdf", "resize", "emulate", "wait", "video-start", "video-stop",
         "console", "requests", "request", "request-headers", "request-body", "response-headers", "response-body", "route",
