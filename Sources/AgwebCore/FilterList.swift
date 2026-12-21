@@ -30,8 +30,10 @@ public struct ContentRule: Codable, Hashable, Sendable {
 /// network filters with their usual options, exceptions, element hiding and its exceptions. Skips regex filters,
 /// scriptlets, procedural cosmetics (:has-text), redirects and the options WebKit has no equivalent for.
 public struct FilterConverter: Sendable {
-    /// WebKit refuses a list over 150,000 rules.
-    public static let maxRules = 140_000
+    /// WebKit refuses a list over 150,000 rules. Its compile's memory grows with a list's size: uBO's defaults in one
+    /// list of 140,000 peaked the app at 476 MB, in lists of 50,000 at 304 MB (25,000: 254 MB, with twice the lists
+    /// for every request to go through, and the converter's own 190 MB close behind).
+    public static let maxRules = 50_000
     /// uBO's `!#if` tokens that hold here: WebKit is Safari's engine; no HTML filtering, scriptlets or MV3.
     static let platform: Set<String> = ["env_safari"]
 
@@ -116,8 +118,12 @@ public struct FilterConverter: Sendable {
             return ContentRule(trigger: .init(urlFilter: ".*", ifDomain: sites.sorted().map { "*" + $0 }),
                                action: .init(type: "css-display-none", selector: selector))
         }
-        let hiding = [Array(generic.prefix(maxRules - genericOffRules.count)) + genericOffRules,
-                      Array(specific.prefix(maxRules - specificOffRules.count)) + specificOffRules]
+        // Split like the network rules, each part followed by the exceptions, since those reach only their own list.
+        func split(_ rules: [ContentRule], _ off: [ContentRule]) -> [[ContentRule]] {
+            let room = max(1, maxRules - off.count)
+            return stride(from: 0, to: max(rules.count, 1), by: room).map { Array(rules[$0..<min($0 + room, rules.count)]) + off }
+        }
+        let hiding = split(generic, genericOffRules) + split(specific, specificOffRules)
         return (network, hiding.filter { !$0.isEmpty })
     }
 

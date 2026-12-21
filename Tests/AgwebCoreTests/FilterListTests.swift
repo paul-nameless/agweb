@@ -58,6 +58,13 @@ private func matches(_ rule: ContentRule, _ url: String) throws -> Bool { url.co
     #expect(Set(lists.flatMap { $0 }.filter { $0.action.type == "block" && !$0.trigger.urlFilter.contains("keep") }).count == 12)
 }
 
+@Test func hidingRulesPastTheLimitGoInMoreListsNotAway() {
+    let hides = (1...12).map { "##.ad\($0)" }.joined(separator: "\n")
+    let lists = converted(hides + "\n@@||ok.com^$generichide").lists(maxRules: 5).hiding
+    #expect(lists.allSatisfy { $0.count <= 5 && $0.last?.action.type == "ignore-previous-rules" })
+    #expect(Set(lists.flatMap { $0 }.compactMap(\.action.selector)).count == 12)
+}
+
 @Test func optionsMapToWebKitTriggers() throws {
     let rule = try #require(network("/banner/ads.$script,xhr,domain=a.com|b.org").first)
     #expect(rule.trigger.urlFilter == "/banner/ads\\.")

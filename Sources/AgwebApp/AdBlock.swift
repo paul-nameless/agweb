@@ -196,7 +196,14 @@ final class AdBlock {
             fetched.forEach { converter.add($0) }
             let lists = converter.lists()
             let encoder = JSONEncoder()
-            let jsons = (lists.network + lists.hiding).map { String(decoding: (try? encoder.encode($0)) ?? Data("[]".utf8), as: UTF8.self) }
+            // In slices: JSONEncoder's working memory grows with what it is given, about 165 MB for a whole
+            // 140,000-rule list on top of its 13 MB of JSON.
+            let jsons = (lists.network + lists.hiding).map { rules in
+                "[" + stride(from: 0, to: rules.count, by: 5000).map { start in
+                    let data = (try? encoder.encode(Array(rules[start..<min(start + 5000, rules.count)]))) ?? Data("[]".utf8)
+                    return String(decoding: data.dropFirst().dropLast(), as: UTF8.self)
+                }.joined(separator: ",") + "]"
+            }
             return (lists.network.reduce(0) { $0 + $1.count }, lists.hiding.reduce(0) { $0 + $1.count }, jsons)
         }.value
 

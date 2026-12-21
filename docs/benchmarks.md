@@ -100,3 +100,7 @@ A page of 6000 rows, each an input with a placeholder, a button, a checkbox and 
 | `wait role=textbox[name="Labelled"]` | 2.04 s | 0.06 s |
 | `screenshot --full-page` png / jpg (2160×32768 px) | 1.21 / 0.75 s | 1.08 / 0.55 s |
 | `dashboard --filename`, 6 tabs | 2.16 s | 0.47 s |
+
+## Ad-block memory (2026-12-17)
+
+An ad-block update (first launch, then every 4 days) peaked the app at 526 MB and left it at 187 MB, from 41 MB. JSONEncoder now encodes in slices of 5,000 rules, and the lists hold 50,000 rules, not 140,000 (WebKit's compile grows with a list): peak 304 MB, 109 MB after. `malloc_zone_pressure_relief` afterwards changed nothing.
