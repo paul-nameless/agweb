@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds build/Agweb.app with the agweb CLI inside it, and links bin/agweb to that CLI.
+# Builds build/Agweb.app with the agweb CLI inside it, installs it as ~/Applications/Agweb.app (the copy the person runs)
+# and links bin/agweb, and /usr/local/bin/agweb if it pointed into this checkout, to the installed CLI. While the
+# installed app runs, it only builds: agweb quit, run it again (seconds, the compile is done), open -g ~/Applications/Agweb.app.
 # --test [DIR] builds a throwaway copy in DIR (default /tmp/agtest) with the bundle id <id>.test instead, leaving the
 # running app alone, and prints its CLI's path. Pair it with AGWEB_ROOT; DIR can be the root itself:
 #   AGWEB_CLI=$(scripts/build.sh --test) scripts/selftest.sh
@@ -46,5 +48,18 @@ $test && identity=-
 codesign --force --sign "${identity:--}" "$app/Contents/Helpers/agweb"
 codesign --force --sign "${identity:--}" "$app"
 if $test; then echo "$app/Contents/Helpers/agweb"; exit; fi
-ln -sf "$app/Contents/Helpers/agweb" bin/agweb
-echo "built $app; CLI: $PWD/bin/agweb"
+installed=$HOME/Applications/Agweb.app
+if pgrep -f "$installed/Contents/MacOS/agweb" >/dev/null; then
+    echo "built $app; agweb is running from $installed, so not installed: agweb quit, then run this again" >&2
+    exit
+fi
+mkdir -p "$HOME/Applications"
+# In place, so the bundle keeps its path for LaunchServices and the privacy grants tied to its signature.
+rsync -a --delete "$app/" "$installed/"
+ln -sf "$installed/Contents/Helpers/agweb" bin/agweb
+case $(readlink /usr/local/bin/agweb 2>/dev/null) in "$PWD"/build/*) ln -sf "$installed/Contents/Helpers/agweb" /usr/local/bin/agweb ;; esac
+# agweb:// links go to the installed copy, not the build folder's.
+lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+$lsregister -u "$app" 2>/dev/null || true
+$lsregister -f "$installed"
+echo "installed $installed; CLI: $PWD/bin/agweb"

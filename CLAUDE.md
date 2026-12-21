@@ -26,7 +26,7 @@ Comments carry what the code can't say: why it is this way, a constraint, a meas
 
 ## Build and test
 
-- `./scripts/build.sh` builds `build/Agweb.app`, signed with the first Apple Development identity so privacy grants survive rebuilds, and links `bin/agweb`. It refuses while the app runs. The person uses that app: never quit, rebuild or restart it without asking.
+- `./scripts/build.sh` builds `build/Agweb.app`, signed with the first Apple Development identity so privacy grants survive rebuilds, installs it as `~/Applications/Agweb.app` and links `bin/agweb` to it. While the installed app runs it only builds; `agweb quit`, run it again, then `open -g ~/Applications/Agweb.app`. The person uses that app: never quit, rebuild or restart it without asking.
 - `scripts/build.sh --test [DIR]` builds a throwaway copy in DIR (default `/tmp/agtest`) with the bundle id `<id>.test`; `AGWEB_CLI=$(scripts/build.sh --test) scripts/selftest.sh` tests it without touching the running app.
 - Builds need `CC=/usr/bin/clang`; a `cc` wrapper on PATH shadows the C compiler.
 - `CC=/usr/bin/clang swift test` runs the unit tests; `./scripts/selftest.sh` drives every verb in a separate instance (see its header).
