@@ -71,6 +71,8 @@ final class AdBlock {
     /// Finding last time's compiled rules at launch; commands and reopened tabs wait for it.
     private(set) var loading: Task<Void, Never>?
     private var lastError: String?
+    /// Lists were fetched whose compile hasn't succeeded: the server's 304 mustn't pass for "nothing to do".
+    private var uncompiled = false
     private var timer: Timer?
 
     /// Whether anything may block, so the lists are kept: the global `adblock` setting, or an open workspace's or its
@@ -156,8 +158,8 @@ final class AdBlock {
     /// compiled with the rest.
     private func refresh(force: Bool) async throws -> String? {
         guard let store else { throw Failure("cannot open the rule store in \(folder.path)") }
-        var changed = force || rules.isEmpty
-        var texts: [String] = [], used: [String] = [], failed: [String] = []
+        var changed = force || rules.isEmpty || uncompiled
+        var files: [URL] = [], used: [String] = [], failed: [String] = []
         for source in Self.sources {
             let file = folder.appendingPathComponent(Self.fileName(source.url))
             let have = FileManager.default.fileExists(atPath: file.path)
@@ -181,47 +183,53 @@ final class AdBlock {
                 // Offline or the server is down: the copy from last time, if any, still counts.
                 failed.append("\(source.name) (\(error.localizedDescription))")
             }
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            texts.append(text)
+            // Read here only to skip a list that isn't text.
+            guard (try? String(contentsOf: file, encoding: .utf8)) != nil else { continue }
+            files.append(file)
             used.append(source.name)
         }
         state.checked = Date()
         let failure = failed.isEmpty ? nil : "could not fetch " + failed.joined(separator: ", ")
-        guard !texts.isEmpty else { save(); throw Failure(failure ?? "no lists") }
+        guard !files.isEmpty else { save(); throw Failure(failure ?? "no lists") }
         guard changed else { save(); return failure }
 
-        let fetched = texts
-        let (network, hiding, jsons) = await Task.detached(priority: .utility) { () -> (Int, Int, [String]) in
-            var converter = FilterConverter()
-            fetched.forEach { converter.add($0) }
-            let lists = converter.lists()
-            let encoder = JSONEncoder()
-            let jsons = (lists.network + lists.hiding).map { String(decoding: (try? encoder.encode($0)) ?? Data("[]".utf8), as: UTF8.self) }
-            return (lists.network.reduce(0) { $0 + $1.count }, lists.hiding.reduce(0) { $0 + $1.count }, jsons)
-        }.value
-
+        uncompiled = true
         // New identifiers each time, so the old lists keep working until the new ones are in.
-        let stamp = Int(Date().timeIntervalSince1970)
-        var compiled: [WKContentRuleList] = [], ids: [String] = []
-        for (i, json) in jsons.enumerated() {
-            let id = "rules-\(stamp)-\(i)"
-            guard let list = try await store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: json) else {
-                throw Failure("rule list \(id) did not compile")
-            }
+        let job = AdBlockCompiler.Job(store: folder.appendingPathComponent("compiled"), stamp: Int(Date().timeIntervalSince1970), lists: files)
+        let result: AdBlockCompiler.Result
+        do { result = try await AdBlockCompiler.run(job) } catch { await sweep(); throw error }
+        let ids = result.identifiers
+        var compiled: [WKContentRuleList] = []
+        for id in ids {
+            guard let list = try await store.contentRuleList(forIdentifier: id) else { throw Failure("rule list \(id) did not compile") }
             compiled.append(list)
-            ids.append(id)
         }
-        let old = state.identifiers
+        uncompiled = false
         rules = compiled
         apply()
         state.identifiers = ids
-        state.networkRules = network
-        state.hidingRules = hiding
+        state.networkRules = result.network
+        state.hidingRules = result.hiding
         state.lists = used
         state.compiled = Date()
         save()
-        for id in old where !ids.contains(id) { try? await store.removeContentRuleList(forIdentifier: id) }
+        await sweep()
         return failure
+    }
+
+    /// Removes every compiled list but the ones in use: the last update's, and what a run that failed or was cut short
+    /// wrote (up to 80 MB).
+    private func sweep() async {
+        guard let store else { return }
+        for id in await store.availableIdentifiers() ?? [] where id.hasPrefix(AdBlockCompiler.prefix) && !state.identifiers.contains(id) {
+            try? await store.removeContentRuleList(forIdentifier: id)
+        }
+        // A compile cut short leaves the file WebKit was writing, ContentRuleListXXXXXX (no dash), which the store doesn't list.
+        let compiled = folder.appendingPathComponent("compiled")
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: compiled.path)) ?? []
+        where name.hasPrefix("ContentRuleList") && !name.hasPrefix("ContentRuleList-") {
+            try? FileManager.default.removeItem(at: compiled.appendingPathComponent(name))
+        }
     }
 
     private func save() {

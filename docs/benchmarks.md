@@ -100,3 +100,16 @@ A page of 6000 rows, each an input with a placeholder, a button, a checkbox and 
 | `wait role=textbox[name="Labelled"]` | 2.04 s | 0.06 s |
 | `screenshot --full-page` png / jpg (2160×32768 px) | 1.21 / 0.75 s | 1.08 / 0.55 s |
 | `dashboard --filename`, 6 tabs | 2.16 s | 0.47 s |
+
+## Ad-block memory (2026-12-22)
+
+An ad-block update (first launch, then when a list changed, checked every 4 days) used to run in the app. It now runs in a helper process that exits (`AdBlockCompiler.swift`). The app's footprint with uBlock Origin's lists and RU AdList, 144,586 network and 39,659 hiding rules:
+
+| | in the app | in the helper |
+|---|---|---|
+| peak | 496 MB | 58 MB |
+| after the first update | 104 MB | 38 MB |
+| after a second one | 163 MB | 46 MB |
+| relaunched, rules only loaded | 37 MB | 38 MB |
+
+An update takes 12 s either way. The helper peaks at 395-580 MB for seconds. Encoding the JSON in slices didn't lower that; lists of 50,000 rules instead of 140,000 halved it, but add two lists every request goes through.

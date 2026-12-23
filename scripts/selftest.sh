@@ -632,7 +632,10 @@ check "api" -w net requests --clear
 check "no requests" -w net requests --filter 'api$'
 
 echo "== ad blocking"
+# A compiled list nothing uses and one a killed helper was still writing: the next update removes both.
+touch "$AGWEB_ROOT/adblock/compiled/ContentRuleList-rules-1-0" "$AGWEB_ROOT/adblock/compiled/ContentRuleListAbC123" || fail "no ad-block folder"
 check "ad blocking on: 3 network and 0 hiding rules from blocklist.txt" -w adb adblock update
+ls "$AGWEB_ROOT/adblock/compiled" | grep -qE 'rules-1-0$|AbC123' && fail "an update left compiled files nothing uses"
 # The page itself always loads, even one a filter names.
 check "Title: agweb test" -w adb open "$u?blockapi"
 check '^blocked$' -w adb --raw eval "() => fetch('/index.html?blockapi').then(() => 'loaded', () => 'blocked')"

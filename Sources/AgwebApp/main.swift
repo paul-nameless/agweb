@@ -238,6 +238,7 @@ private func makeMainMenu(target: MainWindow, installs: InstallActions, about: A
 }
 
 signal(SIGPIPE, SIG_IGN)
+if CommandLine.arguments.count == 3, CommandLine.arguments[1] == AdBlockCompiler.flag { AdBlockCompiler.main(CommandLine.arguments[2]) }
 // WebKit reads these before the first web view, falling back to the system's text settings, which turn an agent's
 // "--verbose" into "—verbose", straighten or curl its quotes and autocorrect its words.
 for key in ["WebAutomaticDashSubstitutionEnabled", "WebAutomaticQuoteSubstitutionEnabled", "WebAutomaticTextReplacementEnabled",
