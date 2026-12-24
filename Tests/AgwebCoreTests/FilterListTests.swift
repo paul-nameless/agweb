@@ -116,6 +116,10 @@ private let hidingList = [
     #expect(rules[2].trigger.ifDomain == ["*a.com"])
 }
 
+@Test func hidingRulesCostOnlyDocuments() {
+    #expect(hiding("##.x", "a.com##.y").allSatisfy { $0.trigger.resourceType == ["document"] })
+}
+
 @Test func hidingExceptionsCountWhicheverComesFirst() {
     #expect(hiding(hidingList.reversed().joined(separator: "\n")) == hiding(hidingList.joined(separator: "\n")))
     // An exception in one list, its rule in a later one.

@@ -874,8 +874,12 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// Scripts waiting on the page, which `closePage` fails: WebKit fails them itself only when the page's process
     /// ends with it, and a popup sharing its opener's process left an `eval` on it to wait out its timeout.
     @ObservationIgnored private var pendingCalls: [ObjectIdentifier: PendingCall] = [:]
-    /// The navigation `load` started; another one ending (the page it replaced) doesn't end the wait.
+    /// The navigation a wait for a load is for: the one `load` started, then any that replaces it before it finished.
+    /// Another one ending (the page it replaced) doesn't end the wait.
     @ObservationIgnored private var expected: WKNavigation?
+    /// Until then a commit or a failure can be an older navigation's.
+    @ObservationIgnored private var expectedCommitted = false
+    @ObservationIgnored private var downloadsAtLoad = 0
     @ObservationIgnored private var loadTimeout: Task<Void, Never>?
     @ObservationIgnored private var lastCrash: Double?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
@@ -944,6 +948,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
                     // of a POST's result would send the form again.
                     if !posted, let navigation = self.webView.reload() {
                         self.expected = navigation
+                        self.expectedCommitted = false
+                        self.downloadsAtLoad = self.pageDownloads
                         try await self.waitForLoad()
                     } else if let address, try await self.load(address) {
                         try await self.waitForLoad()
@@ -1009,7 +1015,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// `headers`: sent with this page load and its redirects, not its subresources; a load by address later (an
     /// unloaded tab coming back, a relaunch) goes without them.
     func goto(_ url: URL, headers: [String: String] = [:], timeout: Double = 30) async throws {
-        let (pending, wasUnloaded, downloads) = (pendingURL, unloaded, pageDownloads)
+        let (pending, wasUnloaded, downloads, committed) = (pendingURL, unloaded, pageDownloads, commits)
         pendingURL = nil
         initialLoad = nil
         unloaded = false
@@ -1026,7 +1032,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
             try await waitForLoad(seconds: timeout)
         } catch {
             // A URL that answers with a file leaves the page as it was: one not loaded yet, or unloaded, loads on next use.
-            if pageDownloads != downloads { pendingURL = pending; unloaded = wasUnloaded }
+            // Not when a page came first and then sent the file: that page is the tab's now.
+            if pageDownloads != downloads, commits == committed { pendingURL = pending; unloaded = wasUnloaded }
             await awaitErrorPage()
             throw error
         }
@@ -1077,6 +1084,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         let generation = loadGeneration
         if let profile = workspace.profile { await Profiles.restoreSessionCookies(profile) }
         guard generation == loadGeneration else { return false }
+        expectedCommitted = false
+        downloadsAtLoad = pageDownloads
         expected = url.isFileURL
             ? webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
             : webView.load(Self.request(url, headers, silent: silent))
@@ -1268,6 +1277,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     func finishLoad(_ error: Error?) {
         expected = nil
+        expectedCommitted = false
         loadTimeout?.cancel()
         guard let waiter = loadWaiter else { return }
         loadWaiter = nil
@@ -1278,6 +1288,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         commits += 1
+        // The page sent itself on (or reloaded) before it finished loading, as YouTube does for dark mode. WebKit then
+        // reports nothing more for the replaced load, so a goto waiting for it ran into its timeout with the page there.
+        if navigation === expected { expectedCommitted = true } else if expectedCommitted { expected = navigation }
         errorPagePending = false
         resubmitAllowed = false
         postedPage = loadingMethod == "POST"
@@ -1340,6 +1353,16 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         resubmitAllowed = false
         errorPagePending = false
+        // What the page went on to before it finished failed, and WebKit reports nothing more for the page itself.
+        if expectedCommitted, navigation !== expected, (error as NSError).code != NSURLErrorCancelled {
+            // WebKit's 102, "frame load interrupted", without a download is a 204: the page stays, as loaded as it will be.
+            // So it does when a script tried an app's link (zoommtg:).
+            let failing = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            let appLink = failing?.scheme.map { !["http", "https", "file"].contains($0.lowercased()) } ?? false
+            let empty = (error as NSError).domain == "WebKitErrorDomain" && (error as NSError).code == 102 && pageDownloads == downloadsAtLoad
+            if appLink || empty { return finishLoad(nil) }
+            expected = navigation
+        }
         // Not over a load an agent started meanwhile, whose own outcome the tab shows.
         if isExpected(navigation) { showLoadError(error as NSError) }
         loadFailed(navigation, error)

@@ -45,6 +45,8 @@ final class AdBlock {
         var hidingRules = 0
         var lists: [String] = []
         var compiled: Date?
+        /// FilterConverter.version of the compiled rules; none before version 2.
+        var converter: Int?
         var checked: Date?
         /// Per list URL, for conditional requests.
         var etags: [String: String] = [:]
@@ -119,7 +121,7 @@ final class AdBlock {
     }
 
     /// Puts the rules on every controller whose workspace blocks (ads, images), and takes them off the rest; pages see
-    /// it from their next request. Nothing else in agweb uses content rule lists.
+    /// it from their next request, element hiding from their next load. Nothing else in agweb uses content rule lists.
     func apply() {
         for controller in controllers.keyEnumerator().allObjects as? [WKUserContentController] ?? [] {
             controller.removeAllContentRuleLists()
@@ -135,7 +137,7 @@ final class AdBlock {
     func refreshIfDue() {
         guard enabled, updating == nil, loading == nil else { return }
         let due = state.checked.map { Date().timeIntervalSince($0) > Self.refreshInterval } ?? true
-        if due || rules.isEmpty { update(force: false) }
+        if due || rules.isEmpty || state.converter != FilterConverter.version { update(force: false) }
     }
 
     /// Fetches the lists (conditionally) and recompiles when one changed, or always with `force`.
@@ -158,7 +160,7 @@ final class AdBlock {
     /// compiled with the rest.
     private func refresh(force: Bool) async throws -> String? {
         guard let store else { throw Failure("cannot open the rule store in \(folder.path)") }
-        var changed = force || rules.isEmpty || uncompiled
+        var changed = force || rules.isEmpty || uncompiled || state.converter != FilterConverter.version
         var files: [URL] = [], used: [String] = [], failed: [String] = []
         for source in Self.sources {
             let file = folder.appendingPathComponent(Self.fileName(source.url))
@@ -212,6 +214,7 @@ final class AdBlock {
         state.hidingRules = result.hiding
         state.lists = used
         state.compiled = Date()
+        state.converter = FilterConverter.version
         save()
         await sweep()
         return failure

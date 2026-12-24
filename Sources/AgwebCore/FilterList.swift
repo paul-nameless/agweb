@@ -30,6 +30,8 @@ public struct ContentRule: Codable, Hashable, Sendable {
 /// network filters with their usual options, exceptions, element hiding and its exceptions. Skips regex filters,
 /// scriptlets, procedural cosmetics (:has-text), redirects and the options WebKit has no equivalent for.
 public struct FilterConverter: Sendable {
+    /// Raised when the rules made from the same lists change, so installs convert them again.
+    public static let version = 2
     /// WebKit refuses a list over 150,000 rules.
     public static let maxRules = 140_000
     /// uBO's `!#if` tokens that hold here: WebKit is Safari's engine; no HTML filtering, scriptlets or MV3.
@@ -105,15 +107,19 @@ public struct FilterConverter: Sendable {
         network[network.count - 1] += important
         network = network.map { $0 + [topFrame] }
 
+        // Only documents: without a type WebKit collected all 20,000 generic rules for every image and script too, about
+        // 2 ms a request (Wikipedia and GitHub loaded 220 ms later, the Guardian 500 ms). The price: an about:blank frame a
+        // script fills hides nothing (WebKit checks no rules for it, and used to pick them up with the frame's first image);
+        // srcdoc frames do.
         let generic = genericHides.keys.filter { !genericOff.contains($0) }.sorted().map { selector in
             let unless = genericHides[selector, default: []].union(hideExceptions[selector] ?? [])
-            return ContentRule(trigger: .init(urlFilter: ".*", unlessDomain: unless.isEmpty ? nil : unless.sorted().map { "*" + $0 }),
+            return ContentRule(trigger: .init(urlFilter: ".*", resourceType: ["document"], unlessDomain: unless.isEmpty ? nil : unless.sorted().map { "*" + $0 }),
                                action: .init(type: "css-display-none", selector: selector))
         }
         let specific = specificHides.keys.sorted().compactMap { selector -> ContentRule? in
             let sites = specificHides[selector, default: []].subtracting(hideExceptions[selector] ?? [])
             guard !sites.isEmpty else { return nil }
-            return ContentRule(trigger: .init(urlFilter: ".*", ifDomain: sites.sorted().map { "*" + $0 }),
+            return ContentRule(trigger: .init(urlFilter: ".*", resourceType: ["document"], ifDomain: sites.sorted().map { "*" + $0 }),
                                action: .init(type: "css-display-none", selector: selector))
         }
         let hiding = [Array(generic.prefix(maxRules - genericOffRules.count)) + genericOffRules,

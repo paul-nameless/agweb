@@ -1460,7 +1460,7 @@ final class Browser {
     private func goto(_ tab: Tab, _ url: URL, headers: [String: String] = [:], to path: String?, timeout: Double = 30) async throws -> String? {
         tab.downloadPath = path.map { URL(fileURLWithPath: $0) }
         defer { tab.downloadPath = nil }
-        let (decided, started, address) = (tab.pageDownloads, tab.pageDownloadsStarted, tab.url)
+        let (decided, started, address, commits) = (tab.pageDownloads, tab.pageDownloadsStarted, tab.url, tab.commits)
         // Stopped already (a close queued behind it): no load at all.
         try checkStop(tab.workspace)
         // A load waits up to --timeout (10 min): its CLI going away or a close ends the wait, as they end a wait's. On
@@ -1479,7 +1479,7 @@ final class Browser {
         } catch {
             guard tab.pageDownloads > decided else { throw error }
             // The page stays as it was: the file's address, which WebKit showed while asking, is not the tab's.
-            tab.url = address
+            if tab.commits == commits { tab.url = address }
             for _ in 0..<50 where tab.pageDownloadsStarted == started { try checkStop(tab.workspace); try await Task.sleep(for: .milliseconds(100)) }
             guard tab.pageDownloadsStarted > started else { throw error }
             let download = started + 1

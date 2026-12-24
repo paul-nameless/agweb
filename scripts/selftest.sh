@@ -13,7 +13,7 @@ unset AGWEB_PROFILE AGWEB_WORKSPACE
 export AGWEB_INSTANT=1 AGWEB_AWAKE_SECONDS=3 AGWEB_PASSKEY_SECONDS=2
 agweb=${AGWEB_CLI:-$PWD/../bin/agweb}
 cp testpage.html "$dir/index.html"
-cp frame.html frames.html side.html redirect.html later.html passkey.html play.html mic.html "$dir/"
+cp frame.html frames.html side.html redirect.html replaced.html later.html passkey.html play.html mic.html "$dir/"
 # The test build's bundle id (build.sh --test adds .test); the person's frame is checked under the id without it.
 test_domain=$(plutil -extract CFBundleIdentifier raw "$(dirname "$(realpath "$agweb")")/../Info.plist")
 domain=${test_domain%.test}
@@ -45,7 +45,7 @@ u="http://127.0.0.1:$port/index.html"
 # The proxy section's password and a name only its proxy knows (a resolver that answers every name would fail the direct checks).
 pw=pw-$$-selftest proxied="http://proxied.agweb.test:$port/index.html"
 # Ad blocking is on by default; this instance compiles a local list instead of fetching uBlock Origin's.
-printf '||127.0.0.1^*blockapi\n/blockme.png\n' >"$dir/blocklist.txt"
+printf '||127.0.0.1^*blockapi\n/blockme.png\n##.adgeneric\nlocalhost##.adsite\n' >"$dir/blocklist.txt"
 export AGWEB_ADBLOCK_LISTS="http://127.0.0.1:$port/blocklist.txt"
 # Check for Updates reads this release instead of GitHub's; the checks below rewrite it.
 release() { printf '{"tag_name":"v%s","html_url":"http://127.0.0.1:%s/","body":"notes","assets":[{"name":"Agweb.dmg","browser_download_url":"http://127.0.0.1:%s/Agweb.dmg"}]}' "$1" "$port" "$port" >"$dir/release.json"; }
@@ -634,12 +634,19 @@ check "no requests" -w net requests --filter 'api$'
 echo "== ad blocking"
 # A compiled list nothing uses and one a killed helper was still writing: the next update removes both.
 touch "$AGWEB_ROOT/adblock/compiled/ContentRuleList-rules-1-0" "$AGWEB_ROOT/adblock/compiled/ContentRuleListAbC123" || fail "no ad-block folder"
-check "ad blocking on: 3 network and 0 hiding rules from blocklist.txt" -w adb adblock update
+check "ad blocking on: 3 network and 2 hiding rules from blocklist.txt" -w adb adblock update
 ls "$AGWEB_ROOT/adblock/compiled" | grep -qE 'rules-1-0$|AbC123' && fail "an update left compiled files nothing uses"
 # The page itself always loads, even one a filter names.
 check "Title: agweb test" -w adb open "$u?blockapi"
 check '^blocked$' -w adb --raw eval "() => fetch('/index.html?blockapi').then(() => 'loaded', () => 'blocked')"
 check 'blockapi => blocked by adblock \[fetch\]' -w adb requests --filter 'blockapi$'
+# Hiding: a generic rule everywhere, a site's own on that site (also after a redirect from another), srcdoc frames included.
+hides="() => { document.body.insertAdjacentHTML('beforeend', '<i class=adgeneric>1</i><i class=adsite>2</i>'); return ['adgeneric', 'adsite'].map(c => getComputedStyle(document.querySelector('.' + c)).display).join() }"
+check '^none,inline$' -w adb --raw eval "$hides"
+check "Page" -w adh open "http://127.0.0.1:$port/x?to=http://localhost:$port/index.html"
+check '^none,none$' -w adh --raw eval "$hides"
+check '^none$' -w adh --raw eval "() => new Promise(r => { const f = document.createElement('iframe'); f.srcdoc = '<i class=adgeneric>1</i>'; f.onload = () => r(f.contentWindow.getComputedStyle(f.contentDocument.querySelector('i')).display); document.body.append(f) })"
+check "closed" -w adh close
 check '^ok$' -w adb --raw eval "() => new Promise(r => { const i = new Image(); i.onload = i.onerror = () => r('ok'); i.src = '/blockme.png' })"
 check '1 more blocked by adblock' -w adb requests --filter blockme
 check '### Blocked by adblock' -w adb requests --static --filter blockme
@@ -908,6 +915,11 @@ check "URL: $u\$" -w tabs3 go-back
 check "index.html?next" -w tabs3 go-forward
 check "index.html?next" -w tabs3 reload
 check "#frag" -w tabs3 goto "$u#frag"
+# A page that sends itself on before it finished loading ends the goto too, not its timeout.
+check "replaced.html?2" -w tabs3 goto "http://127.0.0.1:$port/replaced.html" --timeout=10000
+fails "navigation failed: " -w tabs3 goto "http://127.0.0.1:$port/replaced.html?next=http://nowhere.invalid/" --timeout=10000
+check "Can't open this page" -w tabs3 tab-list
+check "replaced.html?next=zz-noapp:x" -w tabs3 goto "http://127.0.0.1:$port/replaced.html?next=zz-noapp:x" --timeout=10000
 check "Page" -w tabs3 goto "http://127.0.0.1:$port/redirect.html"
 check "URL containing redirected" -w tabs3 wait --url=redirected
 check "URL: http://127.0.0.1:$port/index.html?sso" -w tabs3 goto "http://127.0.0.1:$port/later.html"

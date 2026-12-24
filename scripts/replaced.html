@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>replaced</title>
+<script>
+const to = new URLSearchParams(location.search).get('next') || '/replaced.html?2'
+if (location.search !== '?2') setTimeout(() => location.replace(to), 150)
+</script>
+<img src="/index.html?delay=600">
