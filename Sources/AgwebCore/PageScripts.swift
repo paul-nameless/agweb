@@ -153,13 +153,47 @@ public enum PageScripts {
       // Not clean(): its 120-character cut would hide the end of a long paragraph.
       const whole = (s) => (s || '').replace(/\\s+/g, ' ').trim();
       const raw = target.slice(5), exact = /^".*"$/.test(raw), text = exact ? whole(raw.slice(1, -1)) : whole(raw).toLowerCase();
-      const has = (el) => {
-        if (!(el.textContent || '').toLowerCase().includes(exact ? text.toLowerCase() : text)) return false;
-        const t = whole(el.innerText);
-        return exact ? t === text : t.toLowerCase().includes(text);
+      const low = text.toLowerCase();
+      // An element around one that holds the text holds it too, except that Σ's lower case depends on the letter after
+      // it; and an empty text is in every element. Those two ask each element.
+      const nested = !!text && !/σ/iu.test(text);
+      // Document order puts parents first, so nothing is read inside an element without the text.
+      const holding = new Set();
+      for (const el of roots.flatMap(r => [...all(r)])) {
+        const up = el.parentElement;
+        if ((!nested || !up || holding.has(up) || roots.includes(up)) && (el.textContent || '').toLowerCase().includes(low)) holding.add(el);
+      }
+      const read = new Map();
+      const textIn = (el) => {
+        if (!read.has(el)) read.set(el, exact ? whole(el.innerText) : whole(el.innerText).toLowerCase());
+        return read.get(el);
       };
+      const has = (el) => holding.has(el) && (exact ? textIn(el) === text : textIn(el).includes(text));
       // The innermost elements holding the text, not every ancestor of them.
-      return roots.flatMap(r => [...all(r)]).filter(el => !['SCRIPT', 'STYLE', 'HEAD', 'TITLE'].includes(el.tagName) && has(el) && visible(el) && ![...el.children].some(has));
+      const matches = (el) => !['SCRIPT', 'STYLE', 'HEAD', 'TITLE'].includes(el.tagName) && visible(el) && ![...el.children].some(has) && has(el);
+      // A list box's innerText leaves out its groups' own text, and that of an <object>'s parent, at first, what the
+      // object shows in place of its data; so with one of them each element is asked too.
+      if (!nested || [...holding].some(el => el.matches('object, select[size], select[multiple]'))) return [...holding].filter(matches);
+      // innerText goes through everything in an element: asking each of 15 wrappers around 54,000 elements took 364 ms a
+      // lookup. So from the inside out first: an element drawn with the text in it settles those around it, as each has
+      // the text too or, for text="…", more than it.
+      const drawn = (el) => 'innerText' in el && el.getClientRects().length > 0;
+      const around = new Set(), showing = new Set(), settled = new Set(), without = new Set();
+      for (const el of [...holding].reverse()) {
+        const up = el.parentElement, box = drawn(el);
+        if (!around.has(el) && box && textIn(el).includes(text)) showing.add(el);
+        around.add(up);
+        if (!showing.has(el)) continue;
+        showing.add(up);
+        if (box) settled.add(up);
+      }
+      // Then the rest from the outside in (a script or a hidden copy holds the text): nothing in an element drawn
+      // without it is drawn with it.
+      return [...holding].filter(el => {
+        if (settled.has(el)) return false;
+        if (without.has(el.parentElement) || (!showing.has(el) && drawn(el) && !textIn(el).includes(text))) { without.add(el); return false; }
+        return matches(el);
+      });
     };
     const label = (el) => `${roleOf(el) || el.tagName.toLowerCase()} ${JSON.stringify(nameOf(el) || clean(el.innerText).slice(0, 40))}${roleOf(el) === 'heading' ? ` [level=${levelOf(el)}]` : ''} [ref=${refOf(el)}]`;
     const list = (els) => els.slice(0, 5).map(label).join('; ') + (els.length > 5 ? `; and ${els.length - 5} more` : '');
