@@ -4,18 +4,16 @@ import Foundation
 public enum Snapshot {
     private static func depth(_ line: Substring) -> Int { line.prefix { $0 == " " }.count / 2 }
 
-    /// Indices of the lines that enclose a line at `depth` sitting just before `index`, outermost first.
-    private static func ancestors(of depth: Int, before index: Int, in lines: [Substring]) -> [Int] {
-        var found: [Int] = [], depth = depth, k = index - 1
-        while k >= 0, depth > 0 {
-            let d = Self.depth(lines[k])
-            if d < depth {
-                found.append(k)
-                depth = d
-            }
-            k -= 1
+    /// Each line's parent, the line enclosing it, in one pass. Walking back from every changed line over all its
+    /// siblings, the diff of a replaced 2000-line list took 0.5 s, and 1.3 s for one ten levels deep.
+    private static func parents(_ lines: [Substring]) -> [Int?] {
+        var chain: [(depth: Int, index: Int)] = []
+        return lines.indices.map { index in
+            let level = depth(lines[index])
+            while let last = chain.last, last.depth >= level { chain.removeLast() }
+            defer { chain.append((level, index)) }
+            return chain.last?.index
         }
-        return found.reversed()
     }
 
     /// `+ ` added and `- ` removed lines, each under the unchanged lines enclosing it (indented by two); nil when
@@ -23,22 +21,33 @@ public enum Snapshot {
     public static func diff(from old: String, to new: String) -> String? {
         func lines(_ tree: String) -> [Substring] {
             // An empty tree has no lines, not one empty line.
-            tree.isEmpty ? [] : tree.replacingOccurrences(of: " [focused]", with: "").split(separator: "\n", omittingEmptySubsequences: false)
+            tree.isEmpty ? [] : Output.lines(tree.replacingOccurrences(of: " [focused]", with: ""))
         }
         let before = lines(old), after = lines(new)
-        let changes = after.difference(from: before)
-        guard !changes.isEmpty else { return nil }
-        var removed = Set<Int>(), inserted = Set<Int>()
-        for change in changes {
+        // `difference` takes the square of the changes, so it gets only the lines both trees have; any other (refs make
+        // nearly every line unique) is a change as it stands. A list sorted another way still costs the square.
+        let had = Set(before), has = Set(after)
+        let was = before.indices.filter { has.contains(before[$0]) }, now = after.indices.filter { had.contains(after[$0]) }
+        var removed = Set(before.indices).subtracting(was), inserted = Set(after.indices).subtracting(now)
+        for change in now.map({ after[$0] }).difference(from: was.map { before[$0] }) {
             switch change {
-            case .remove(let offset, _, _): removed.insert(offset)
-            case .insert(let offset, _, _): inserted.insert(offset)
+            case .remove(let offset, _, _): removed.insert(was[offset])
+            case .insert(let offset, _, _): inserted.insert(now[offset])
             }
         }
+        guard !removed.isEmpty || !inserted.isEmpty else { return nil }
+        var oldParents = parents(before), newParents = parents(after)
         var out: [String] = [], shown = Set<Substring>()
         // A removed line's parents come from the old tree, an added one's from the new; neither from changed lines.
-        func context(_ line: Substring, _ index: Int, in tree: [Substring], changed: Set<Int>) {
-            for k in ancestors(of: depth(line), before: index, in: tree) where !changed.contains(k) && !shown.contains(tree[k]) {
+        // Each link up is followed once: past a line met before, everything is shown already or changed.
+        func context(_ index: Int, _ parents: inout [Int?], in tree: [Substring], changed: Set<Int>) {
+            var chain: [Int] = [], line = index
+            while let parent = parents[line] {
+                chain.append(parent)
+                parents[line] = nil
+                line = parent
+            }
+            for k in chain.reversed() where !changed.contains(k) && !shown.contains(tree[k]) {
                 out.append("  " + tree[k])
                 shown.insert(tree[k])
             }
@@ -46,11 +55,11 @@ public enum Snapshot {
         var i = 0, j = 0
         while i < before.count || j < after.count {
             if i < before.count, removed.contains(i) {
-                context(before[i], i, in: before, changed: removed)
+                context(i, &oldParents, in: before, changed: removed)
                 out.append("- " + before[i])
                 i += 1
             } else if j < after.count, inserted.contains(j) {
-                context(after[j], j, in: after, changed: inserted)
+                context(j, &newParents, in: after, changed: inserted)
                 out.append("+ " + after[j])
                 j += 1
             } else {

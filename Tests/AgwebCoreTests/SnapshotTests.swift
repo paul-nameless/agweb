@@ -83,6 +83,56 @@ private let page = """
     #expect(Snapshot.diff(from: page, to: focused) == nil)
 }
 
+/// A list of rows, each a listitem holding a text: "ref:text".
+private func list(_ rows: [String]) -> String {
+    "- list [ref=e1]" + rows.map { row in
+        let part = row.split(separator: ":")
+        return "\n  - listitem [ref=e\(part[0])]\n    - text: \"\(part[1])\""
+    }.joined()
+}
+
+@Test func aRowGoneFromBetweenIdenticalTextsTakesItsOwnText() {
+    #expect(Snapshot.diff(from: list(["2:3", "3:3", "4:3"]), to: list(["2:3", "4:3"])) == """
+          - list [ref=e1]
+        -   - listitem [ref=e3]
+        -     - text: "3"
+        """)
+}
+
+@Test func aMovedRowShowsWhereItWasAndWhereItIs() {
+    #expect(Snapshot.diff(from: list(["2:a", "3:b", "4:c"]), to: list(["4:c", "2:a", "3:b"])) == """
+          - list [ref=e1]
+        +   - listitem [ref=e4]
+        +     - text: "c"
+        -   - listitem [ref=e4]
+        -     - text: "c"
+        """)
+}
+
+@Test func aReplacedListKeepsEveryLineInOrder() throws {
+    let old = (2..<1002).map { "\($0):3" }, new = (2002..<3002).map { "\($0):3" }
+    let lines = try #require(Snapshot.diff(from: list(old), to: list(new))).split(separator: "\n")
+    #expect(lines.first == "  - list [ref=e1]")
+    // The texts are the same in every row, so they aren't changes; the rows are, each once and in the page's order.
+    #expect(lines.filter { $0.hasPrefix("- ") } == (2..<1002).map { "-   - listitem [ref=e\($0)]" })
+    #expect(lines.filter { $0.hasPrefix("+ ") } == (2002..<3002).map { "+   - listitem [ref=e\($0)]" })
+}
+
+@Test func enclosingLinesShowOnceOutermostFirst() {
+    let old = "- main [ref=e1]\n  - list [ref=e2]\n    - listitem [ref=e3]\n      - text: \"a\"\n    - listitem [ref=e4]\n      - text: \"b\"\n- link \"Out\" [ref=e5]"
+    let new = old.replacingOccurrences(of: "\"a\"", with: "\"x\"").replacingOccurrences(of: "\"b\"", with: "\"y\"")
+    #expect(Snapshot.diff(from: old, to: new) == """
+          - main [ref=e1]
+            - list [ref=e2]
+              - listitem [ref=e3]
+        -       - text: "a"
+        +       - text: "x"
+              - listitem [ref=e4]
+        -       - text: "b"
+        +       - text: "y"
+        """)
+}
+
 @Test func refLabelsComeFromRoleAndNameOnly() {
     func label(_ line: String) -> String? { Snapshot.refLabel(Substring(line)).map { "\($0.label) \($0.ref)" } }
     #expect(label("    - button \"Save\" [ref=e6]") == "button \"Save\" e6")
