@@ -976,6 +976,9 @@ fails "navigation failed.* at http://127.0.0.1:$dead/" -w tabs3 goto "http://127
 # The tab says why, as Safari's does, keeps the address, and the agent's failed goto isn't taken for the tab moving.
 lacks "the tab moved" -w tabs3 snapshot
 check "heading \"Can.t open this page\"" -w tabs3 snapshot
+# A local file, which macOS is asked for before WebKit loads it (LocalFile.swift); a missing one still gets WebKit's error.
+check "URL: file://$dir/side.html" -w tabs3 goto "$dir/side.html"
+fails "navigation failed: .* at file://$dir/none.html" -w tabs3 goto "$dir/none.html"
 fails "no workspace\|no session" -w nobody snapshot
 "$agweb" -w tabs3 close >/dev/null 2>&1
 }

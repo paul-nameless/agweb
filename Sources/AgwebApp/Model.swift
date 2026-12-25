@@ -951,7 +951,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
                         self.expectedCommitted = false
                         self.downloadsAtLoad = self.pageDownloads
                         try await self.waitForLoad()
-                    } else if let address, try await self.load(address) {
+                    } else if let address, try await self.load(address, patience: 30) {
                         try await self.waitForLoad()
                     }
                 } catch {
@@ -967,7 +967,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
             // A tab reopened at launch loads before any command: it too waits for last time's ad-blocking rules.
             initialLoad = Task {
                 await AdBlock.shared.loading?.value
-                if try await self.load(url) { try await self.waitForLoad() }
+                try await self.firstLoad(url)
             }
         }
         guard let task = initialLoad else { return }
@@ -984,7 +984,20 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     /// A tab opened behind the current one: a command that later selects it waits for this load like a reopened tab's.
     func loadInBackground(_ url: URL) {
-        initialLoad = Task { if try await self.load(url) { try await self.waitForLoad() } }
+        initialLoad = Task { try await self.firstLoad(url) }
+    }
+
+    private func firstLoad(_ url: URL) async throws {
+        let started: Bool
+        do {
+            started = try await load(url, patience: 30)
+        } catch {
+            // Nothing was loaded (macOS didn't answer for the file): the next command or display tries again.
+            pendingURL = url
+            self.url = url.absoluteString
+            throw error
+        }
+        if started { try await waitForLoad() }
     }
 
     /// A closed tab: a load waiting on the cookie restore must not start in its detached web view.
@@ -1027,7 +1040,14 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
             try? await Task.sleep(for: .milliseconds(100))
             return
         }
-        guard try await load(url, headers: headers, silent: 600) else { return }
+        do {
+            guard try await load(url, headers: headers, silent: 600, patience: timeout) else { return }
+        } catch {
+            // The page stays as it was, as for a file below.
+            pendingURL = pending
+            unloaded = wasUnloaded
+            throw error
+        }
         do {
             try await waitForLoad(seconds: timeout)
         } catch {
@@ -1075,7 +1095,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// False when a later load replaced this one while the cookies were coming back.
     @discardableResult
     /// `silent`: how long the server may stay quiet; WebKit's default 60 s, 10 min for a goto (Tab.request).
-    func load(_ url: URL, headers: [String: String] = [:], silent: Double = 60) async throws -> Bool {
+    /// `patience`: how long macOS may take to answer for a local file, when a command waits for it. The person's own load
+    /// has no limit: the prompt it brings up is theirs to answer.
+    func load(_ url: URL, headers: [String: String] = [:], silent: Double = 60, patience: Double? = nil) async throws -> Bool {
         if let refusal = Profiles.refusal(workspace.profile) { throw Failure(refusal) }
         // This load replaces an error page still on its way (one that never commits must not hold the next command).
         errorPagePending = false
@@ -1084,11 +1106,32 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         let generation = loadGeneration
         if let profile = workspace.profile { await Profiles.restoreSessionCookies(profile) }
         guard generation == loadGeneration else { return false }
+        if url.isFileURL { guard try await fileAnswers(url, patience) else { return false } }
         expectedCommitted = false
         downloadsAtLoad = pageDownloads
         expected = url.isFileURL
             ? webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
             : webView.load(Self.request(url, headers, silent: silent))
+        return true
+    }
+
+    /// Waits until macOS has answered for the file's folder and the file (LocalFile.swift). False when a later load or a
+    /// close replaced this one. The folder first: held, it then holds one thread, not one for each of its files asked for.
+    private func fileAnswers(_ url: URL, _ patience: Double?) async throws -> Bool {
+        let (generation, start) = (loadGeneration, Date())
+        for path in [url.deletingLastPathComponent().path, url.path] {
+            let file = LocalFile.ask(path)
+            while !file.answered {
+                if let patience {
+                    if let reason = browser?.stopReason(workspace) { throw Failure(reason) }
+                    guard Date().timeIntervalSince(start) < patience else {
+                        throw Failure("timed out after \(Self.shown(patience)) s waiting for macOS to open \(path), so nothing was loaded: macOS may be asking the person to let Agweb access it (ask them to look for that prompt and answer it), or its disk doesn't answer; try again after that")
+                    }
+                }
+                await file.wait()
+                guard generation == loadGeneration else { return false }
+            }
+        }
         return true
     }
 
@@ -1123,13 +1166,14 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         loadTimeout?.cancel()
         loadTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            let shown = seconds < 10 ? String(format: "%.1f", seconds) : String(Int(seconds))
             if !Task.isCancelled {
-                self?.finishLoad(Failure("timed out after \(shown) s waiting for the page to load; it may still be loading: wait --load --timeout=MS waits for it, and goto --timeout=MS waits longer next time"))
+                self?.finishLoad(Failure("timed out after \(Self.shown(seconds)) s waiting for the page to load; it may still be loading: wait --load --timeout=MS waits for it, and goto --timeout=MS waits longer next time"))
             }
         }
         try await withCheckedThrowingContinuation { loadWaiter = $0 }
     }
+
+    private static func shown(_ seconds: Double) -> String { seconds < 10 ? String(format: "%.1f", seconds) : String(Int(seconds)) }
 
     /// sessionStorage by origin, saved with the tab of a named profile so a restart doesn't log out apps that keep
     /// their tokens there (OAuth implicit flows), as Chrome and Safari restore it. A fresh profile keeps nothing.

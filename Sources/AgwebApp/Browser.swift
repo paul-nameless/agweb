@@ -439,7 +439,7 @@ final class Browser {
     private func checkStop(_ workspace: Workspace) throws {
         if let reason = stopReason(workspace) { throw Failure(reason) }
     }
-    private func stopReason(_ workspace: Workspace) -> String? {
+    func stopReason(_ workspace: Workspace) -> String? {
         stops[workspace.name] ?? (closing[workspace.name] != nil ? "stopped: agweb close ended the workspace" : nil)
     }
     /// A close's turn came, or it gave up: it no longer holds back its workspace.
