@@ -1046,7 +1046,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         while Date() < deadline {
             for _ in 0..<6 where !webView.isLoading { try? await Task.sleep(for: .milliseconds(50)) }
             guard await pageComing() else { break }
-            while await pageComing(), await !goneStill(), Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+            while await pageComing(), Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
         }
         // An SSO bounce or a login redirect explains a page the agent didn't ask for; the reply's URL already says where
         // (an SSO landing's can be thousands of characters of tokens).
@@ -1273,10 +1273,11 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// still coming, its own HTML included, since the reply and the next command would read half of it. Not for what a
     /// page that is here still asks for: one image or tracker that never answers held every command on it for 10 to 15 s.
     /// For its first 2 s a page counts as coming: it may be about to send itself on, as a login's hop does on its load event.
+    /// One the command itself brought (a click on a link, a reload) counts so until it has gone still (StuckLoad.swift).
     func pageComing(ours: Bool = true) async -> Bool {
         var here: Bool { !replacing && (oldLoad || !ours) && Date().timeIntervalSince(committedAt) > 2 }
         guard webView.isLoading else { return false }
-        guard here, (try? await call(PageScripts.arrived, timeout: 1)) == "true" else { return true }
+        guard here, (try? await call(PageScripts.arrived, timeout: 1)) == "true" else { return await !goneStill() }
         // Again: the page's answer comes after WebKit's word of a navigation it had begun by then.
         return webView.isLoading && !here
     }
