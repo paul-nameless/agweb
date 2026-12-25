@@ -1346,6 +1346,9 @@ check "selftest-shared: beta, gamma" profile list
 check "selftest-shared: beta, gamma" profile-list
 fails "in use by beta, gamma" profile-delete selftest-shared
 check "profile delete <name>" help profile-list
+# Unused since before the lanes: in App Nap it would sit at priority 4, and its next command would wait for a free core.
+pri=$(ps -o pri= -p "$(/usr/sbin/lsof -t "$dir/o/agweb.sock.lock")")
+[ "${pri:-0}" -gt 4 ] || fail "an unused instance fell to background priority (${pri:-not running})"
 # Not `AGWEB_ROOT=... run`: sh keeps an assignment made before a function call.
 out=$(AGWEB_ROOT="$dir/o" "$agweb" profile 2>&1) || fail "the instance on another root failed: $out"
 printf '%s' "$out" | grep -q "no named profiles" || fail "an instance on another root sees this one's profiles: $out"
