@@ -336,6 +336,15 @@ check "$dir/many.md" -w lst snapshot --filename="$dir/many.md"
 grep -q 'link "Link 2500"' "$dir/many.md" || fail "snapshot --filename did not save every line"
 ! grep -q 'truncated at' "$dir/many.md" || fail "snapshot --filename was cut"
 check "truncated at 2000 lines" -w lst snapshot
+# The cap stops the walk inside a focusable wrapper too: it gives refs to what it shows, not to everything past the cap.
+# The links sit in one plain div: a list's own walk stopped at the cap already.
+sed 's|<ul>|<div tabindex="0"><div>|; s|</ul>|</div></div>|; s|</*li>||g' "$dir/many.html" > "$dir/wrapped.html"
+check "Page" -w lst goto "http://127.0.0.1:$port/wrapped.html"
+check "truncated at 2000 lines" -w lst snapshot
+last_ref() { "$agweb" -w lst snapshot "$@" | grep -o 'ref=e[0-9]*' | tail -1 | tr -dc 0-9; }
+shown=$(last_ref) beyond=$(last_ref 'a >> nth=-1')
+[ "$shown" -gt 0 ] && [ $((beyond - shown)) -lt 100 ] || fail "the capped snapshot walked on past the cap: last ref shown e$shown, the last link's e$beyond"
+check "Page" -w lst goto "http://127.0.0.1:$port/many.html"
 # find searches the whole page, past the snapshot's cap.
 check 'link "Link 2400" \[ref=' -w lst find "Link 2400"
 check "cut at 2000 lines; find --filename saves every match" -w lst find "Link" --max-results=1500
