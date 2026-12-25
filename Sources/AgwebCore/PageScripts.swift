@@ -982,6 +982,23 @@ public enum PageScripts {
     return String(document.readyState !== 'loading' || performance.getEntriesByType('navigation')[0]?.responseEnd > 0);
     """
 
+    /// Changes as the page is built. By its elements, not its text: a clock ticks for good.
+    public static let growth = "return document.readyState + ' ' + document.getElementsByTagName('*').length"
+
+    /// How much there is of a page still loading: "none" (its HTML is still coming, or one of `frames` fills a third of
+    /// the window), "little" (a splash, an app's empty root: under 200 characters and nothing to type in or press),
+    /// "part" (the HTML after a script still to come isn't read yet) or "page".
+    public static let extent = """
+    const blocked = document.readyState === 'loading';
+    if (blocked && !(performance.getEntriesByType('navigation')[0]?.responseEnd > 0)) return 'none';
+    for (const f of document.querySelectorAll('iframe, frame')) {
+      if (frames.includes(f.src) && f.clientWidth * f.clientHeight * 3 > innerWidth * innerHeight) return 'none';
+    }
+    const usable = [...document.querySelectorAll('input, textarea, select, button')].some(e => e.checkVisibility({ visibilityProperty: true }));
+    if (!usable && (document.body?.innerText ?? '').trim().length < 200) return 'little';
+    return blocked ? 'part' : 'page';
+    """
+
     /// Page world: whether a fetch or XHR started at or after `since` (ms since 1970) is still in flight. Only the
     /// calls found on the `first` look count, or a long poll the page reopens after each answer would hold it.
     public static let busySince = """

@@ -881,6 +881,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored private var expectedCommitted = false
     @ObservationIgnored private var downloadsAtLoad = 0
     @ObservationIgnored private var loadTimeout: Task<Void, Never>?
+    @ObservationIgnored private var loadWatch: Task<Void, Never>?
     @ObservationIgnored private var lastCrash: Double?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
@@ -902,6 +903,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
             typealias SetBool = @convention(c) (AnyObject, Selector, Bool) -> Void
             unsafeBitCast(webView.method(for: setter), to: SetBool.self)(webView, setter, false)
         }
+        reportLoads()
         // KVO catches what navigation callbacks miss: late titles and pushState URL changes.
         observations = [
             webView.observe(\.title) { [weak self] webView, _ in
@@ -1043,8 +1045,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         let deadline = Date().addingTimeInterval(15)
         while Date() < deadline {
             for _ in 0..<6 where !webView.isLoading { try? await Task.sleep(for: .milliseconds(50)) }
-            guard webView.isLoading else { break }
-            while webView.isLoading, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+            guard await pageComing() else { break }
+            while await pageComing(), await !goneStill(), Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
         }
         // An SSO bounce or a login redirect explains a page the agent didn't ask for; the reply's URL already says where
         // (an SSO landing's can be thousands of characters of tokens).
@@ -1117,10 +1119,18 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     /// `seconds`: a goto's --timeout; 30 s otherwise. A page past it goes on loading, so the error says how to wait for
-    /// it (an admin page's 60 s query failed the goto with no way out named).
+    /// it (an admin page's 60 s query failed the goto with no way out named). Sooner once the page is there and still.
     func waitForLoad(seconds: Double = 30) async throws {
         loadWaiter?.resume()
         loadTimeout?.cancel()
+        loadWatch?.cancel()
+        loadWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self else { return }
+                if self.expectedCommitted, await self.goneStill(), !Task.isCancelled { self.finishLoad(nil) }
+            }
+        }
         loadTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             let shown = seconds < 10 ? String(format: "%.1f", seconds) : String(Int(seconds))
@@ -1244,12 +1254,14 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// When the running command started, in ms since 1970, the clock the page's network hook stamps calls with.
     @ObservationIgnored private(set) var commandStart = 0.0
     /// The load under way began before the running command, its page is here, and nothing has navigated the tab since: not
-    /// the command's doing.
-    @ObservationIgnored private var oldLoad = false
+    /// the command's doing. Or the command has waited for it long enough (StuckLoad.swift).
+    @ObservationIgnored var oldLoad = false
     /// A navigation is on its way and its page hasn't come. One that fails leaves it set: WebKit then reports no load
     /// under way until the next one starts.
-    @ObservationIgnored private var replacing = false
+    @ObservationIgnored private(set) var replacing = false
     @ObservationIgnored private var committedAt = Date.distantPast
+    /// The load of the page that is here, while it goes on. Not afterwards: a page left open for days keeps asking.
+    @ObservationIgnored var stillness: Stillness?
 
     /// The command's own calls and navigations are those from here on.
     func commandStarts() {
@@ -1312,6 +1324,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         expected = nil
         expectedCommitted = false
         loadTimeout?.cancel()
+        loadWatch?.cancel()
         guard let waiter = loadWaiter else { return }
         loadWaiter = nil
         if let error { waiter.resume(throwing: error) } else { waiter.resume() }
@@ -1328,6 +1341,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         commits += 1
         committedAt = Date()
         replacing = false
+        follow(Stillness(at: committedAt))
         // The page sent itself on (or reloaded) before it finished loading, as YouTube does for dark mode. WebKit then
         // reports nothing more for the replaced load, so a goto waiting for it ran into its timeout with the page there.
         if navigation === expected { expectedCommitted = true } else if expectedCommitted { expected = navigation }
@@ -1382,6 +1396,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        follow(nil)
         if isExpected(navigation) { finishLoad(nil) }
         browser?.captureAfterLoad(self)
     }

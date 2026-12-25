@@ -775,6 +775,7 @@ final class Browser {
                 }
                 // The list shows where it landed; left pending, the note would sit by the next command's URL.
                 tab.events.removeAll { $0.hasPrefix("redirected") }
+                if tab.events.contains(where: { $0.hasPrefix(Stillness.notePrefix) }) { return [tabList(workspace, context: false), events(tab)] }
             }
             return [tabList(workspace, context: false)]
         case "tab-select":

@@ -980,6 +980,17 @@ check "Title: Hung" -w tabs3 click h1
 /usr/bin/python3 -c "import sys; sys.exit(0 if $(now) - $start < 8 else 1)" || fail "an eval, a wait and a click beside a hung image took over 8 s"
 check "index.html?left" -w tabs3 click '#go'
 check '"?left"' -w tabs3 eval location.search
+# A page that is there answers once it is still, naming what isn't; --timeout still ends the wait first, and an app's
+# empty page waits for its bundle.
+printf '<title>Stuck</title><h1>here</h1><button>ok</button><img src="y.png?delay=60000&secret">' > "$dir/stuck.html"
+printf '<title>App</title><div id=root></div><script src="late.js?delay=5000"></script>' > "$dir/late.html"
+printf 'root.textContent = "built"' > "$dir/late.js"
+start=$(now)
+check "still loading: http://127.0.0.1:$port/y.png; wait --load" -w tabs3 goto "http://127.0.0.1:$port/stuck.html"
+/usr/bin/python3 -c "import sys; sys.exit(0 if $(now) - $start < 12 else 1)" || fail "a goto beside a hung image took over 12 s"
+lacks "still loading" -w tabs3 snapshot
+lacks "still loading" -w tabs3 goto "http://127.0.0.1:$port/late.html"
+check '"built"' -w tabs3 eval root.textContent
 # A port nobody listens on (port 1 is one WebKit refuses outright, and macOS 26's WebKit answers that with about:blank).
 dead=$(/usr/bin/python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 fails "navigation failed.* at http://127.0.0.1:$dead/" -w tabs3 goto "http://127.0.0.1:$dead/"
