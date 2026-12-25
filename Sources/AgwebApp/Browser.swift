@@ -504,7 +504,7 @@ final class Browser {
                 lines.insert("- Note: " + note, at: min(lines.count, (lines.firstIndex { $0.hasPrefix("- Title: ") } ?? 1) + 1))
                 sections[page].text = lines.joined(separator: "\n")
             }
-            response = Response(ok: true, sections: hidden(sections))
+            response = Response(ok: true, sections: await hidden(sections))
         } catch {
             // One line, as Events: page text reaches errors too (a select's option labels, a page function's exception).
             var message = Self.oneLine("\(error)")
@@ -523,7 +523,7 @@ final class Browser {
             }
             // An action that failed after it acted ("clicked … but it is still", no file chooser) may have changed it.
             await rereadActed(request.workspace)
-            response = .failure(Self.hide(secrets, in: message), sections: hidden(sections))
+            response = .failure(Self.hide(secrets, in: message), sections: await hidden(sections))
         }
         // A fill or script may have moved a rich editor's caret: kept as it left it, for the next key (another tab taking
         // the keyboard meanwhile would make WebKit put it at the start).
@@ -894,8 +894,10 @@ final class Browser {
         if tab.movedSinceSeen {
             tab.events.append("the tab moved since your last command, to \(tab.currentURL) (a click in the window or the page itself); agweb history lists the way")
         }
+        // A snapshot's or find's page, when it isn't the one showing any more: the next command then says the tab moved.
+        var seen: Tab.Seen?
         defer {
-            tab.markSeen()
+            tab.markSeen(seen)
             if ["goto", "reload", "go-back", "go-forward"].contains(request.command) { tab.navigatedCommits = tab.commits }
         }
         let instant = options["instant"] != nil
@@ -955,7 +957,7 @@ final class Browser {
             let snapshot = try await snapshotTree(tab, target, whole: whole)
             let last = tab.snapshots[target]
             if tab.snapshots.count > 8 { tab.snapshots = tab.snapshots.filter { $0.key.isEmpty } }
-            if !whole || snapshot.tree.utf8.lazy.filter({ $0 == 10 }).count < PageScripts.maxSnapshotLines {
+            if !whole || snapshot.tree.utf8.lazy.filter({ $0 == 10 }).prefix(PageScripts.maxSnapshotLines).count < PageScripts.maxSnapshotLines {
                 tab.snapshots[target] = snapshot
                 if target.isEmpty { tab.baselineCommits = commits }
             }
@@ -964,12 +966,14 @@ final class Browser {
             if options["diff"] != nil, let last, last.doc == snapshot.doc {
                 let diff = Snapshot.diff(from: last.tree, to: tree)
                 // Only what it prints is read.
-                read(tab, (diff ?? "").split(separator: "\n").compactMap { $0.hasPrefix("+ ") ? $0.dropFirst(2) : nil })
-                return describe(tab) + [Section("Changes", diff ?? "no changes since the last snapshot", format: .lines)]
+                try await read(tab, (diff ?? "").split(separator: "\n").compactMap { $0.hasPrefix("+ ") ? $0.dropFirst(2) : nil }.joined(separator: "\n"))
+                seen = tab.treePage?.seen
+                return describe(tab, as: tab.treePage) + [Section("Changes", diff ?? "no changes since the last snapshot", format: .lines)]
             }
-            read(tab, tree.split(separator: "\n"))
+            try await read(tab, tree)
+            seen = tab.treePage?.seen
             let note = options["diff"] != nil ? "no earlier snapshot of this page, so this is all of it" : nil
-            return describe(tab, note: note) + [Section("Snapshot", tree.isEmpty ? "(nothing visible)" : tree)]
+            return describe(tab, as: tab.treePage, note: note) + [Section("Snapshot", tree.isEmpty ? "(nothing visible)" : tree)]
         case "ask":
             return [.result(try await ask(tab, try arg(0, "message"), args.count > 1 ? args[1] : nil, options))] + describe(tab)
         case "find":
@@ -979,20 +983,24 @@ final class Browser {
             let toFile = options["whole"] != nil
             // Hidden before find cuts it: a secret across a cut would show its first half.
             let whole = try await snapshotTree(tab, "", whole: true, full: true).tree
-            var tree = secrets.isEmpty ? whole : Self.hide(secrets, in: whole)
-            // hide's replacements may hand back an NSString-backed one, which every later pass walks slowly.
-            tree.makeContiguousUTF8()
-            guard let found = Snapshot.find(query, in: tree, max: toFile ? .max : max) else {
-                throw Failure("nothing on the page matches \(query.debugDescription)")
+            let secrets = secrets
+            let found = try await offMain(tab) { () -> (text: String, matches: Int)? in
+                var tree = secrets.isEmpty ? whole : Self.hide(secrets, in: whole)
+                // hide's replacements may hand back an NSString-backed one, which every later pass walks slowly.
+                tree.makeContiguousUTF8()
+                guard let found = Snapshot.find(query, in: tree, max: toFile ? .max : max) else { return nil }
+                var lines = Output.lines(found.tree)
+                if !toFile, lines.count > PageScripts.maxSnapshotLines {
+                    let more = lines.last.flatMap { $0.hasPrefix("- (") && $0.hasSuffix("more; --max-results to see them)") ? $0 : nil }
+                    lines = lines.prefix(PageScripts.maxSnapshotLines) + ["- (cut at \(PageScripts.maxSnapshotLines) lines; find --filename saves every match)"] + (more.map { [$0] } ?? [])
+                }
+                return (lines.joined(separator: "\n"), found.matches)
             }
-            var lines = found.tree.split(separator: "\n", omittingEmptySubsequences: false)
             // Only the lines it prints: the rest of the page's refs, read now, the agent never saw.
-            read(tab, toFile ? lines[...] : lines.prefix(PageScripts.maxSnapshotLines))
-            if !toFile, lines.count > PageScripts.maxSnapshotLines {
-                let more = lines.last.flatMap { $0.hasPrefix("- (") && $0.hasSuffix("more; --max-results to see them)") ? $0 : nil }
-                lines = lines.prefix(PageScripts.maxSnapshotLines) + ["- (cut at \(PageScripts.maxSnapshotLines) lines; find --filename saves every match)"] + (more.map { [$0] } ?? [])
-            }
-            return describe(tab) + [Section("Found", "\(found.matches) line\(found.matches == 1 ? "" : "s") matching \(query.debugDescription)\n" + lines.joined(separator: "\n"), format: .lines)]
+            if let found { try await read(tab, found.text) }
+            seen = tab.treePage?.seen
+            guard let found else { throw Failure("nothing on the page matches \(query.debugDescription)") }
+            return describe(tab, as: tab.treePage) + [Section("Found", "\(found.matches) line\(found.matches == 1 ? "" : "s") matching \(query.debugDescription)\n" + found.text, format: .lines)]
         case "markdown":
             let all = options["all"] != nil
             let text = try await pageText(tab, target: args.first, all: all)
@@ -1906,12 +1914,43 @@ final class Browser {
     }
 
     /// Records the labels on lines the agent reads, as `checkStillShown` compares them.
-    private func read(_ tab: Tab, _ lines: some Sequence<Substring>) {
-        if tab.readLabels.count > 20_000 { tab.readLabels.removeAll() }
-        for line in lines {
-            guard let (label, ref) = Snapshot.refLabel(line) else { continue }
-            tab.readLabels[String(ref)] = [String(label)]
+    private func read(_ tab: Tab, _ text: String) async throws { try await label(tab, \.readLabels, text, bytes: text.utf8.count) { [String($0)] } }
+
+    /// Puts the refs on a tree's lines in one of the tab's label tables, which starts over past 20,000.
+    private func label<Label: Sendable>(_ tab: Tab, _ table: ReferenceWritableKeyPath<Tab, [String: Label]>, _ tree: String, bytes: Int,
+                                        _ make: @escaping @Sendable (Substring) -> Label) async throws {
+        @Sendable func add(to labels: inout [String: Label]) {
+            if labels.count > 20_000 { labels.removeAll() }
+            for line in Output.lines(tree) {
+                guard let (label, ref) = Snapshot.refLabel(line) else { continue }
+                labels[String(ref)] = make(label)
+            }
         }
+        guard tab.showsTreePage else { return }
+        guard bytes > Self.longText else { return add(to: &tab[keyPath: table]) }
+        var old = tab[keyPath: table]
+        if old.count > 20_000 {
+            // Freed off the main thread, where 100,000 labels take 16 ms, and not kept while the new ones are made.
+            Task.detached { [old] in withExtendedLifetime(old) {} }
+            tab[keyPath: table] = [:]
+            old = [:]
+        }
+        let labels = try await offMain(tab) { [old] in var labels = old; add(to: &labels); return labels }
+        if tab.showsTreePage { tab[keyPath: table] = labels }
+    }
+
+    /// Up to this many bytes of a page's text, about 2500 lines, decoding and labelling stay on the main thread. They take
+    /// 3 ms there at most, and coming back to it can wait behind other agents' work each time.
+    private static let longText = 100_000
+
+    /// Runs `work` on a page's text off the main thread, where every workspace's commands would wait for it: 0.4 s and more
+    /// for 165,000 lines. `bytes`: how much text it is, for work that is quick on a little of it. The tab may have changed
+    /// when this returns: closed, it fails as a script sent to it does; for another page in it, ask `showsTreePage`.
+    private func offMain<T: Sendable>(_ tab: Tab, bytes: Int = .max, _ work: @escaping @Sendable () throws -> T) async throws -> T {
+        guard bytes > Self.longText else { return try work() }
+        let result = try await Task.detached(priority: .userInitiated, operation: work).value
+        if tab.closed { throw Failure("the tab was closed") }
+        return result
     }
 
     /// The page tree, and the document it came from; new elements number on from the workspace's last ref.
@@ -1919,12 +1958,12 @@ final class Browser {
     private func snapshotTree(_ tab: Tab, _ target: String, whole: Bool = false, full: Bool = false) async throws -> (doc: String, tree: String) {
         var handles: [[Int]: WKFrameInfo]?
         let snapshot = try await snapshotTree(tab, target, in: tab.frameRefs[target], handles: &handles, limit: whole ? 0 : PageScripts.maxSnapshotLines, full: full)
-        if tab.refLabels.count > 20_000 { tab.refLabels.removeAll() }
         // Role and name only: a value may be what the agent typed. Hidden before it is cut, or a secret across the cut
-        // would show its first half; hide is slow, so only when there are secrets.
-        for line in Output.lines(snapshot.tree) {
-            guard let (label, ref) = Snapshot.refLabel(line) else { continue }
-            tab.refLabels[String(ref)] = String((secrets.isEmpty ? String(label) : Self.hide(secrets, in: String(label))).prefix(80))
+        // would show its first half; hide is slow (15 ms for 2000 lines), so only when there are secrets, and then never on
+        // the main thread.
+        let secrets = secrets
+        try await label(tab, \.refLabels, snapshot.tree, bytes: secrets.isEmpty ? snapshot.tree.utf8.count : .max) { label in
+            String((secrets.isEmpty ? String(label) : Self.hide(secrets, in: String(label))).prefix(80))
         }
         return snapshot
     }
@@ -1934,15 +1973,21 @@ final class Browser {
     /// `path`: where the frame should be; one that moved since (an iframe added above it) is left out, not misplaced.
     private func snapshotTree(_ tab: Tab, _ target: String, in frame: Frame?, handles: inout [[Int]: WKFrameInfo]?, path: [Int]? = nil, limit: Int, full: Bool = false) async throws -> (doc: String, tree: String) {
         // A frame that never answers (mid-navigation) costs at most a few seconds; it then stays an empty iframe.
-        let reply = try await tab.call(PageScripts.snapshot, ["target": target, "limit": limit, "full": full], frame: frame, timeout: frame == nil ? 30 : 5)
-        // JSONDecoder, not JSONSerialization: that hands back an NSString, which Swift walks character by character
-        // through the bridge, so every split and search of a big tree crawled (a 165,000-line tree, a second a pass).
-        let parsed = try JSONDecoder().decode(SnapshotReply.self, from: Data(reply.utf8))
+        let reply = try await tab.call(PageScripts.snapshot, ["target": target, "limit": limit, "full": full], frame: frame, timeout: frame == nil ? 30 : 5,
+                                       answered: { if path == nil { tab.markTree() } })
+        // UTF-16: the length WebKit's string knows; the bytes would have to be counted.
+        let (parsed, lines, marks) = try await offMain(tab, bytes: reply.utf16.count) {
+            // JSONDecoder, not JSONSerialization: that hands back an NSString, which Swift walks character by character
+            // through the bridge, so every split and search of a big tree crawled (a 165,000-line tree, a second a pass).
+            let parsed = try JSONDecoder().decode(SnapshotReply.self, from: Data(reply.utf8))
+            let lines = parsed.frames.isEmpty ? [] : Output.lines(parsed.tree)
+            return (parsed, lines, lines.indices.filter { lines[$0].utf8.first { $0 != UInt8(ascii: " ") } == 1 })
+        }
         // Before anything is thrown away: the refs it handed out are taken either way.
         if let next = parsed.next { tab.workspace.refSeed = max(tab.workspace.refSeed, next) }
         if let path, parsed.path != path { throw Failure("the frame moved") }
         let tree = parsed.tree, frames = parsed.frames
-        if let frame { for ref in parsed.refs ?? [] { tab.frameRefs[ref] = frame } }
+        if let frame, tab.showsTreePage { for ref in parsed.refs ?? [] { tab.frameRefs[ref] = frame } }
         guard !frames.isEmpty else { return (parsed.doc ?? "", tree) }
         if handles == nil {
             // All at once: a page may have dozens of frames, and one mid-navigation takes the whole timeout.
@@ -1955,20 +2000,25 @@ final class Browser {
             }
             handles = found
         }
-        var lines: [String] = []
-        for line in tree.split(separator: "\n", omittingEmptySubsequences: false) {
-            let indent = line.prefix { $0 == " " }
-            guard line.dropFirst(indent.count).first == "\u{1}", let index = Int(line.dropFirst(indent.count + 1)), frames.indices.contains(index) else {
-                lines.append(String(line))
-                continue
-            }
-            // A frame that doesn't answer (still loading, or gone) stays an empty iframe, as before.
+        // By marker line. A frame that doesn't answer (still loading, or gone) stays an empty iframe, as before.
+        var inner: [Int: String] = [:]
+        for mark in marks {
+            guard let index = Int(lines[mark].drop { $0 == " " }.dropFirst()), frames.indices.contains(index) else { continue }
+            inner[mark] = ""
             guard let path = frames[index].path, let info = handles?[path],
-                  let inner = try? await snapshotTree(tab, "", in: Frame(info: info, parent: frame, element: frames[index].ref), handles: &handles, path: path, limit: limit, full: full).tree,
-                  !inner.isEmpty else { continue }
-            lines += inner.split(separator: "\n").map { String(indent + $0) }
+                  let tree = try? await snapshotTree(tab, "", in: Frame(info: info, parent: frame, element: frames[index].ref), handles: &handles, path: path, limit: limit, full: full).tree
+            else { continue }
+            inner[mark] = tree
         }
-        return (parsed.doc ?? "", lines.joined(separator: "\n"))
+        let below = inner
+        let whole = try await offMain(tab, bytes: below.values.reduce(tree.utf8.count) { $0 + $1.utf8.count }) {
+            lines.indices.flatMap { index -> [Substring] in
+                guard let tree = below[index] else { return [lines[index]] }
+                let indent = lines[index].prefix { $0 == " " }
+                return Output.lines(tree).filter { !$0.isEmpty }.map { indent + $0 }
+            }.joined(separator: "\n")
+        }
+        return (parsed.doc ?? "", whole)
     }
 
     /// What PageScripts.snapshot returns; `refs` only from a cross-origin frame, whose refs the app must route to it.
@@ -2427,8 +2477,8 @@ final class Browser {
             + (hidden > 0 ? "\n- Note: \(hidden) more entr\(hidden == 1 ? "y is" : "ies are") hidden and skipped by go-back: pages that moved on by script without a click" : ""), format: .lines)
     }
 
-    private func describe(_ tab: Tab, note: String? = nil) -> [Section] {
-        var page = "- URL: \(tab.currentURL)\n- Title: \(tab.currentTitle)"
+    private func describe(_ tab: Tab, as shown: Tab.TreePage? = nil, note: String? = nil) -> [Section] {
+        var page = "- URL: \(shown?.url ?? tab.currentURL)\n- Title: \(shown?.title ?? tab.currentTitle)"
         if let note { page += "\n- Note: \(note)" }
         if windowHidden {
             page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (animations and lazy loading wait), screenshots still work (agweb show brings it back if they want to see it)"
@@ -2476,18 +2526,23 @@ final class Browser {
         }
     }
 
-    private func hidden(_ sections: [Section]) -> [Section] {
-        sections.map { section in
-            var section = section
-            section.text = Self.hide(secrets, in: section.text)
-            return section
+    private func hidden(_ sections: [Section]) async -> [Section] {
+        let secrets = secrets
+        let hide = { @Sendable in
+            sections.map { section in
+                var section = section
+                section.text = Self.hide(secrets, in: section.text)
+                return section
+            }
         }
+        guard !secrets.isEmpty, sections.reduce(0, { $0 + $1.text.utf8.count }) > Self.longText else { return hide() }
+        return await Task.detached(priority: .userInitiated, operation: hide).value
     }
 
     /// Secrets as written, JSON-escaped (with and without `\/`, once or twice) and URL-encoded the way `encodeURIComponent` and
     /// form bodies do it, wherever a reply carries them (eval, console, request-body, errors), longest first so a
     /// secret inside another doesn't leave the rest of it showing. Very short ones would mangle unrelated text.
-    static func hide(_ secrets: Set<String>, in output: String) -> String {
+    nonisolated static func hide(_ secrets: Set<String>, in output: String) -> String {
         let ascii = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
         let uri = ascii.union(CharacterSet(charactersIn: "-_.!~*'()")), form = ascii.union(CharacterSet(charactersIn: "*-._ "))
         func json(_ secret: String, _ formatting: JSONEncoder.OutputFormatting) -> String? {

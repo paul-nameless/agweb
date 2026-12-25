@@ -107,6 +107,27 @@ private let page = """
     #expect(try #require(Snapshot.find("file", in: tree, max: 20)).tree.contains("e3"))
 }
 
+@Test func findTakesLettersForTheSameWhereFoundationDoes() throws {
+    let tree = "- link \"Ёлка СЪЕШЬ\" [ref=e1]\n- link \"Άννα ΟΔΟΣ\" [ref=e2]\n- link \"CAFÉ — №5\" [ref=e3]\n- link \"Cafe\u{301}\" [ref=e4]"
+    for (query, ref) in [("ёлка съешь", "e1"), ("άννα οδος", "e2"), ("άννα οδοσ", "e2"), ("café — №5", "e3"), ("cafe\u{301}\"", "e4")] {
+        #expect(try #require(Snapshot.find(query, in: tree, max: 20)).tree.contains(ref), "\(query)")
+    }
+    // Every character searched by its bytes, and those near them left to Foundation, against its answer: each searched as it
+    // is and in its other cases, in each character its case could be mistaken for.
+    var wrong: [String] = []
+    for value in Array(UInt32(0x21)...0x7E) + Array(0xA0...0x52F) + Array(0x1C80...0x1C88) + Array(0x2010...0x2027) + Array(0x20A0...0x20BF) + [0x2116, 0x2126, 0x212A, 0x212B] {
+        guard let scalar = Unicode.Scalar(value) else { continue }
+        let text = String(Character(scalar))
+        for query in Set([text, text.uppercased(), text.lowercased(), text.folding(options: .caseInsensitive, locale: nil)]) {
+            for other in [0, 1, -1, 32, -32, 37, -37, 63, -63, 80, -80].compactMap({ UInt32(exactly: Int(value) + $0).flatMap(Unicode.Scalar.init) }) where other != "\n" {
+                let line = "x\(Character(other))y"
+                if (Snapshot.find(query, in: line, max: 1) != nil) != (line.range(of: query, options: .caseInsensitive) != nil) { wrong.append("\(query) in \(line)") }
+            }
+        }
+    }
+    #expect(wrong.isEmpty, "\(wrong.prefix(10))")
+}
+
 @Test func sameControlTellsAChangingControlFromAnotherInItsPlace() {
     #expect(Snapshot.sameControl(#"button "Like (5)""#, #"button "Like (6)""#))
     #expect(Snapshot.sameControl(#"button "99""#, #"button "100""#))
