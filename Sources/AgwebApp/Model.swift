@@ -1068,6 +1068,48 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         }
     }
 
+    /// Whether the page took every key sent so far, waiting up to `timeout` s. WebKit sends keys one at a time, so while the
+    /// page is slow with one, a script would overtake the next. False on a WebKit that can't tell.
+    func keyEventsDelivered(timeout: Double) async -> Bool {
+        let selector = NSSelectorFromString("_doAfterProcessingAllPendingKeyEvents:")
+        guard webView.responds(to: selector) else { return false }
+        typealias Call = @convention(c) (AnyObject, Selector, @escaping @convention(block) () -> Void) -> Void
+        let call = unsafeBitCast(webView.method(for: selector), to: Call.self)
+        return (try? await withTimeout(timeout, "the page taking the key") { [webView] in
+            await withCheckedContinuation { continuation in call(webView, selector) { continuation.resume() } }
+        }) != nil
+    }
+
+    /// WebKit clears a page's selection as its view stops being first responder, which another agent's click or key makes it do
+    /// at any moment: the caret an eval had just set in a rich editor was gone before it was kept for the next key
+    /// (Browser.caretCommands), and the text went to the editor's start. This makes WebKit keep the selection. At every
+    /// command: set before the tab's first load it was off again after. False on a WebKit without the switch.
+    @discardableResult
+    func keepSelectionWithoutKeyboard() -> Bool {
+        let selector = NSSelectorFromString("_pageRefForTransitionToWKWebView")
+        guard webView.responds(to: selector), let keep = Self.setMaintainsInactiveSelection else { return false }
+        typealias Page = @convention(c) (AnyObject, Selector) -> UnsafeRawPointer?
+        guard let page = unsafeBitCast(webView.method(for: selector), to: Page.self)(webView, selector) else { return false }
+        keep(page, true)
+        return true
+    }
+
+    /// Only in WebKit's C interface.
+    private static let setMaintainsInactiveSelection: (@convention(c) (UnsafeRawPointer, Bool) -> Void)? =
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2) /* RTLD_DEFAULT */, "WKPageSetMaintainsInactiveSelection")
+            .map { unsafeBitCast($0, to: (@convention(c) (UnsafeRawPointer, Bool) -> Void).self) }
+
+    /// While on, WebKit doesn't make the view first responder for the page's own focus() calls; agweb still can. False on
+    /// a WebKit without the switch.
+    @discardableResult
+    func keepPageOffKeyboard(_ off: Bool) -> Bool {
+        let selector = NSSelectorFromString("_setShouldSuppressFirstResponderChanges:")
+        guard webView.responds(to: selector) else { return false }
+        typealias Suppress = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(webView.method(for: selector), to: Suppress.self)(webView, selector, off)
+        return true
+    }
+
     /// What the last load asked for: a failure macOS 15 reports with no URL (a refused proxy login) names it.
     @ObservationIgnored var requestedURL: URL?
 

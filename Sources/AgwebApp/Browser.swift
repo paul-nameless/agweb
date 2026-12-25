@@ -526,7 +526,7 @@ final class Browser {
             response = .failure(Self.hide(secrets, in: message), sections: hidden(sections))
         }
         // A fill or script may have moved a rich editor's caret: kept as it left it, for the next key (another tab taking
-        // the keyboard meanwhile would make WebKit put it at the start).
+        // the keyboard meanwhile can make WebKit put it at the start, see keepSelection).
         if Self.caretCommands.contains(request.command), let tab = model.workspaces.first(where: { $0.name == request.workspace })?.actedOn {
             tab.caretKept = (try? await tab.call(PageScripts.keepSelection, ["mode": "save"], timeout: 2)) != nil
         }
@@ -1112,7 +1112,8 @@ final class Browser {
                     let hold = tab.motion.keyHold()
                     do {
                         if let combo = NativeInput.combo(for: char) {
-                            try await stroke(tab, combo, hold: hold)
+                            // Enter and Tab act on the page, which may close or commit on losing the focus: they keep the keyboard to their key-up.
+                            try await stroke(tab, combo, hold: hold, yields: combo != "Enter" && combo != "Tab")
                         } else {
                             try await insertText(tab, String(char), frame: frame)
                         }
@@ -1256,7 +1257,7 @@ final class Browser {
         }
         let shortcut = phases.contains(.keyDown) ? NativeInput.editShortcut(combo, held: tab.held) : nil
         let frame = shortcut == nil ? nil : await tab.focusedFrame()
-        // While the tab still has the keyboard: giving it back clears a contenteditable's selection.
+        // While the tab still has the keyboard: giving it back can clear a contenteditable's selection.
         try await stroke(tab, combo, phases: phases, hold: instant ? 0 : tab.motion.keyHold()) {
             if let shortcut { try await self.editShortcut(tab, shortcut, in: frame) }
         }
@@ -1281,7 +1282,7 @@ final class Browser {
         }
     }
 
-    /// execCommand inserts text only where the page's selection is, and WebKit clears it when the tab's view gives up
+    /// execCommand inserts text only where the page's selection is, and WebKit can clear it when the tab's view gives up
     /// the keyboard (the window's first responder): after one of type's own key presses in a tab nobody shows, or
     /// another workspace's. So the tab takes the keyboard as a stroke does and hands it back after. Only "no field"
     /// is tried again, a few times while another workspace's key takes it back, never a timeout: a late script could
@@ -1339,10 +1340,35 @@ final class Browser {
 
     /// Sends a key to the tab, held down for `hold` seconds when both phases are sent, as a finger holds it. The tab
     /// is first responder only while WebKit takes the key, and the keyboard goes back to whoever had it right away,
-    /// not after the page settles: the person may be typing.
-    private func stroke(_ tab: Tab, _ combo: String, phases: [NSEvent.EventType] = [.keyDown, .keyUp], hold: Double,
+    /// not after the page settles: the person may be typing. A stroke that `yields` lets the next agent have the
+    /// keyboard while its key is still down: with every key keeping it to the end, all agents together typed 5.5 keys a second.
+    private func stroke(_ tab: Tab, _ combo: String, phases: [NSEvent.EventType] = [.keyDown, .keyUp], hold: Double, yields: Bool = false,
                         then: () async throws -> Void = {}) async throws {
-        try await withKeyboard(tab) { try await strokeHolding(tab, combo, phases: phases, hold: hold, then: then) }
+        var up: Task<Void, Error>?
+        try await withKeyboard(tab) { up = try await strokeHolding(tab, combo, phases: phases, hold: hold, yields: yields, then: then) }
+        guard let up else { return }
+        // A page that moves its focus at the key-up (a code's boxes) would take the keyboard again, for good.
+        defer { tab.keepPageOffKeyboard(false) }
+        try await up.value
+        // As strokeHolding does: the page may have moved a rich editor's caret since the key-down.
+        tab.caretKept = (try? await tab.call(PageScripts.keepSelection, ["mode": "save"], timeout: 2)) != nil
+        // As long as a key that keeps the keyboard takes, so `type` leaves the same gap after both.
+        try? await Task.sleep(for: .milliseconds(50))
+    }
+
+    /// Whether the key now down may go on without the keyboard: another agent waits for it, the page has taken the
+    /// key-down, and the focus is where text goes. Only there: the page sees the focus go (blur), on which a game drops its
+    /// held keys. With nobody waiting the page gets its key-up before the blur, as ever.
+    private func mayYield(_ tab: Tab, within hold: Double) async -> Bool {
+        // A field its page rewrites at the key-up, as input masks do, would put its caret at the start.
+        guard tab.keepSelectionWithoutKeyboard() else { return false }
+        let end = ProcessInfo.processInfo.systemUptime + hold
+        while keyboardWaiters.isEmpty {
+            guard ProcessInfo.processInfo.systemUptime < end else { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        guard await tab.keyEventsDelivered(timeout: hold) else { return false }
+        return (try? await tab.call(PageScripts.inTextField, timeout: hold)) == "true"
     }
 
     /// One agent's key or insertion at a time, across workspaces: another's landing between this one taking the
@@ -1359,8 +1385,9 @@ final class Browser {
         try await body()
     }
 
-    private func strokeHolding(_ tab: Tab, _ combo: String, phases: [NSEvent.EventType], hold: Double,
-                               then: () async throws -> Void) async throws {
+    /// Returns the key-up still to come when the stroke yielded the keyboard before it.
+    private func strokeHolding(_ tab: Tab, _ combo: String, phases: [NSEvent.EventType], hold: Double, yields: Bool,
+                               then: () async throws -> Void) async throws -> Task<Void, Error>? {
         let window = mainWindow.window
         var previous = window.firstResponder
         if let editor = previous as? NSTextView, editor.isFieldEditor { previous = editor.delegate as? NSResponder }
@@ -1372,8 +1399,17 @@ final class Browser {
         await takeKeyboard(tab)
         if phases.count == 2, hold > 0 {
             try NativeInput.press(tab.webView, combo: combo, phases: [.keyDown], held: &tab.held)
-            try? await Task.sleep(for: .seconds(hold))
-            try NativeInput.press(tab.webView, combo: combo, phases: [.keyUp], held: &tab.held)
+            // By itself, so the finger lifts on time however long the page takes to answer mayYield.
+            let up = Task {
+                try? await Task.sleep(for: .seconds(hold))
+                try NativeInput.press(tab.webView, combo: combo, phases: [.keyUp], held: &tab.held)
+            }
+            if yields, await mayYield(tab, within: hold), tab.keepPageOffKeyboard(true) {
+                NativeInput.settled(tab.webView)
+                if let previous, previous !== tab.webView, window.firstResponder === tab.webView { handBack(to: previous) }
+                return up
+            }
+            try await up.value
         } else {
             try NativeInput.press(tab.webView, combo: combo, phases: phases, held: &tab.held)
         }
@@ -1386,6 +1422,7 @@ final class Browser {
         try? await Task.sleep(for: .milliseconds(50))
         if let previous, previous !== tab.webView, window.firstResponder === tab.webView { handBack(to: previous) }
         if let failure { throw failure }
+        return nil
     }
 
     /// A right click asks WebKit for a context menu, which would pop up on the person's screen.
@@ -2170,7 +2207,7 @@ final class Browser {
     /// A press into a field makes WebKit give the tab the keyboard (the window's first responder), from another agent's
     /// tab mid-word: so a press waits its turn like a key. The tab keeps the keyboard after (a page's clipboard call the
     /// click started needs it), with the caret it set in a rich editor kept for the next key: taking the keyboard back
-    /// after another tab had it puts the caret at the start.
+    /// after another tab had it can put the caret at the start.
     private func withMouse(_ tab: Tab, _ body: () async throws -> Void) async throws {
         try await withKeyboard(tab) {
             var failure: Error?

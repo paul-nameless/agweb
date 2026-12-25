@@ -1375,6 +1375,16 @@ check '^start mid dlé üend$' -w edit --raw eval 'ed.textContent'
 check "Page" -w edit fill '#q' 'one'
 paced "Page" -w edit type 'é two'
 check '^oneé two$' -w edit --raw eval 'q.value'
+# The caret an eval sets survives another agent's click taking the keyboard before the eval ends.
+check "Title: agweb test" -w edit2 open "$u"
+check "Page" -w edit click '#ed'
+"$agweb" -w edit eval "() => { ed.textContent = 'start end'; getSelection().collapse(ed.firstChild, 6); return new Promise(r => setTimeout(r, 1000)) }" >/dev/null 2>&1 & caret=$!
+sleep 0.4
+check "Page" -w edit2 click '#q'
+wait $caret
+paced "Page" -w edit type 'mid '
+check '^start mid end$' -w edit --raw eval 'ed.textContent'
+"$agweb" -w edit2 close >/dev/null 2>&1
 "$agweb" -w edit close >/dev/null 2>&1
 }
 lanes="$lanes edit"
@@ -1531,6 +1541,27 @@ wait $b || fail "parallel eval in beta failed"
 wait $asking_lane
 cat "$dir/asker.out"
 failures=$((failures + $(cat "$dir/asker.fail" 2>/dev/null || echo 1)))
+echo "== agents typing at once take turns with the keyboard: every text and key-up arrives, in about the time one agent takes"
+for i in 1 2 3 4 5 6; do
+    check "Title: agweb test" -w "kb$i" open "$u"
+    # A page that moves its focus at the key-up (a code's boxes do) must not end up with the keyboard.
+    check "Page" -w "kb$i" eval "() => { window.ups = 0; q.addEventListener('keyup', () => { ups++; q.blur(); q.focus() }) }"
+    check "Page" -w "kb$i" click '#q'
+done
+check "Title" -w beta show
+# Busy, the tab on screen stays shown if something covers the window: the keyboard never goes back to a hidden one.
+"$agweb" -w beta eval '() => new Promise(r => setTimeout(r, 6000))' >/dev/null & shown=$!
+start=$(now)
+typing=
+for i in 1 2 3 4 5 6; do AGWEB_INSTANT= "$agweb" -w "kb$i" type "agent $i" >/dev/null 2>&1 & typing="$typing $!"; done
+wait $typing
+took=$(/usr/bin/python3 -c "print(round($(now) - $start, 1))")
+for i in 1 2 3 4 5 6; do check "^\[\"agent $i\",7,false\]$" -w "kb$i" --raw eval '[q.value, ups, document.hasFocus()]'; done
+for i in 1 2 3 4 5 6; do check "closed" -w "kb$i" close; done
+wait $shown || fail "the eval in beta failed"
+# At the 5.5 keys a second of all agents together, when every key kept the keyboard to its key-up, these 42 would take 7.6 s.
+/usr/bin/python3 -c "import sys; sys.exit(0 if $took < 5 else 1)" || fail "six agents typing 7 characters at once took $took s"
+
 echo "== the dashboard shows every tab"
 check "dashboard shown" dashboard --filename="$dir/dash.png"
 [ "$(sips -g pixelWidth "$dir/dash.png" 2>/dev/null | awk '/pixelWidth/ {print $2}')" -gt 400 ] || fail "dashboard --filename wrote no picture"

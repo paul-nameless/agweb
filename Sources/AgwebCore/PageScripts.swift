@@ -989,6 +989,13 @@ public enum PageScripts {
     return !e ? '' : e.tagName === 'SELECT' ? 'select' : e.tagName === 'INPUT' ? (e.getAttribute('type') || 'text').toLowerCase() : '';
     """
 
+    /// The focus is where text goes, a field or a rich editor. False for one in a cross-origin frame, which can't be seen from here.
+    public static let inTextField = """
+    let e = document.activeElement;
+    for (let inner; inner = e?.contentDocument?.activeElement || e?.shadowRoot?.activeElement;) e = inner;
+    return String(!!e?.isContentEditable || !!e?.matches('textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=file], [type=checkbox], [type=radio], [type=range])'));
+    """
+
     public static let viewport = """
     return JSON.stringify({ viewportWidth: innerWidth, viewportHeight: innerHeight });
     """
@@ -1058,7 +1065,8 @@ public enum PageScripts {
 
     /// A rich editor's caret across a hand-back of the keyboard: WebKit clears the selection when the tab's view gives
     /// it up and, taking it again, restores a text field's but puts a contenteditable's caret at its start, so a
-    /// background tab's typing came out backwards. `save` after a key, `restore` before the next, only if
+    /// background tab's typing came out backwards. Only for a WebKit without Tab.keepSelectionWithoutKeyboard's switch: with it
+    /// typing is right without this. `save` after a key, `restore` before the next, only if
     /// no other command (a click, fill or script that may move the caret) ran on the tab since (Tab.caretKept).
     public static let keepSelection = """
     const deep = (doc) => { const a = doc.activeElement; try { if ((a?.tagName === 'IFRAME' || a?.tagName === 'FRAME') && a.contentDocument) return deep(a.contentDocument); } catch {} return doc; };
