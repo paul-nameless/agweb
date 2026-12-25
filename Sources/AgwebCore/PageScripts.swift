@@ -62,8 +62,7 @@ public enum PageScripts {
     const fromContent = new Set(['link', 'button', 'heading', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'option', 'listitem', 'cell', 'generic',
       'gridcell', 'columnheader', 'rowheader', 'row']);
     // innerText without aria-hidden parts: an icon font's ligature ("lens", "help") is not part of a name.
-    const shownText = (el) => {
-      let text = el.innerText || '';
+    const shownText = (el, text = el.innerText || '') => {
       for (const hidden of el.querySelectorAll('[aria-hidden="true"]')) text = text.replace(hidden.innerText || '\\u0000', ' ');
       return text;
     };
@@ -81,7 +80,8 @@ public enum PageScripts {
       }
       return map.get(el) ?? null;
     };
-    const nameOf = (el, role = roleOf(el)) => {
+    // `text`: the element's innerText, from a caller that has just read it.
+    const nameOf = (el, role = roleOf(el), text) => {
       const root = el.getRootNode();
       // Without aria-hidden parts: a required "*" and icon ligatures ("help") are not part of a name.
       const spoken = (n) => n.nodeType === 3 ? n.textContent : n.nodeType !== 1 || n.getAttribute('aria-hidden') === 'true' ? ''
@@ -91,7 +91,7 @@ public enum PageScripts {
       const button = el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(el.type);
       return clean(
         labelledBy || el.getAttribute('aria-label') || labelOf(el)?.innerText || el.getAttribute('alt') ||
-        (button ? el.value : '') || (fromContent.has(role) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ? shownText(el) : '') ||
+        (button ? el.value : '') || (fromContent.has(role) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) ? shownText(el, text) : '') ||
         (fromContent.has(role) ? el.querySelector?.('img[alt]')?.getAttribute('alt') : '') ||
         el.getAttribute('title') || el.getAttribute('placeholder') || ''
       );
@@ -361,7 +361,7 @@ public enum PageScripts {
       const ref = refOf(node);
       let line = `${'  '.repeat(depth)}- ${role}`;
       // A container's text shows as its children, so only a leaf is named by its content.
-      const name = nameOf(node, leaf.has(role) ? role : null);
+      const name = nameOf(node, leaf.has(role) ? role : null, node === lastRead.node ? lastRead.text : undefined);
       if (name) line += ` ${JSON.stringify(name)}`;
       // A number only: a page's aria-level="2] [ref=e1" must not forge another ref's line.
       if (role === 'heading') line += ` [level=${/^H[1-6]$/.test(node.tagName) ? node.tagName[1] : parseInt(node.getAttribute('aria-level'), 10) || 2}]`;
@@ -415,18 +415,24 @@ public enum PageScripts {
     const walk = (parent, depth, insideLeaf = false) => {
       for (const node of childrenOf(parent)) {
         if (truncated) return;
-        if (insideLeaf) { for (const el of roled(node)) visit(el, depth); } else visit(node, depth);
+        if (!insideLeaf) { visit(node, depth); continue; }
+        // Checked after each here: in a focusable scroll area (a leaf) all of the page can sit under one child.
+        for (const el of roled(node)) { visit(el, depth); if (truncated) return; }
       }
     };
     // A control built from a span or div, which only its tabindex or pointer cursor gives away, shows as Playwright
     // does: a generic with a ref. The cursor counts only where it starts, not on every child under it.
+    // roled, visit and nameOf need the same element's text one after another, and a wrapper's is the whole page's.
+    let lastRead = {};
     const controlRole = (node) => {
       const role = roleOf(node);
       if (role) return role;
       const view = node.ownerDocument.defaultView, parent = node.parentElement;
       const tabbable = node.hasAttribute('tabindex') && node.getAttribute('tabindex') !== '-1';
       const pointer = view.getComputedStyle(node).cursor === 'pointer' && parent && view.getComputedStyle(parent).cursor !== 'pointer';
-      return (tabbable || pointer) && clean(node.innerText) ? 'generic' : null;
+      if (!tabbable && !pointer) return null;
+      if (node !== lastRead.node) lastRead = { node, text: node.innerText };
+      return clean(lastRead.text) ? 'generic' : null;
     };
     const roled = function* (node) {
       if (node.nodeType !== Node.ELEMENT_NODE) return;
