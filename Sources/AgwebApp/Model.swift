@@ -1068,6 +1068,25 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         }
     }
 
+    /// WebKit clears a page's selection as its view stops being first responder, which another agent's click or key makes it do
+    /// at any moment: the caret an eval had just set in a rich editor was gone before it was kept for the next key
+    /// (Browser.caretCommands), and the text went to the editor's start. This makes WebKit keep the selection. At every
+    /// command: set before the tab's first load it was off again after. False on a WebKit without the switch.
+    @discardableResult
+    func keepSelectionWithoutKeyboard() -> Bool {
+        let selector = NSSelectorFromString("_pageRefForTransitionToWKWebView")
+        guard webView.responds(to: selector), let keep = Self.setMaintainsInactiveSelection else { return false }
+        typealias Page = @convention(c) (AnyObject, Selector) -> UnsafeRawPointer?
+        guard let page = unsafeBitCast(webView.method(for: selector), to: Page.self)(webView, selector) else { return false }
+        keep(page, true)
+        return true
+    }
+
+    /// Only in WebKit's C interface.
+    private static let setMaintainsInactiveSelection: (@convention(c) (UnsafeRawPointer, Bool) -> Void)? =
+        dlsym(UnsafeMutableRawPointer(bitPattern: -2) /* RTLD_DEFAULT */, "WKPageSetMaintainsInactiveSelection")
+            .map { unsafeBitCast($0, to: (@convention(c) (UnsafeRawPointer, Bool) -> Void).self) }
+
     /// What the last load asked for: a failure macOS 15 reports with no URL (a refused proxy login) names it.
     @ObservationIgnored var requestedURL: URL?
 

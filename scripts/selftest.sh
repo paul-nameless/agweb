@@ -1375,6 +1375,16 @@ check '^start mid dlé üend$' -w edit --raw eval 'ed.textContent'
 check "Page" -w edit fill '#q' 'one'
 paced "Page" -w edit type 'é two'
 check '^oneé two$' -w edit --raw eval 'q.value'
+# The caret an eval sets survives another agent's click taking the keyboard before the eval ends.
+check "Title: agweb test" -w edit2 open "$u"
+check "Page" -w edit click '#ed'
+"$agweb" -w edit eval "() => { ed.textContent = 'start end'; getSelection().collapse(ed.firstChild, 6); return new Promise(r => setTimeout(r, 1000)) }" >/dev/null 2>&1 & caret=$!
+sleep 0.4
+check "Page" -w edit2 click '#q'
+wait $caret
+paced "Page" -w edit type 'mid '
+check '^start mid end$' -w edit --raw eval 'ed.textContent'
+"$agweb" -w edit2 close >/dev/null 2>&1
 "$agweb" -w edit close >/dev/null 2>&1
 }
 lanes="$lanes edit"
