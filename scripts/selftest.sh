@@ -1623,6 +1623,11 @@ fails "settings.json can't be read" -p selftest-ur2 config unset proxy
 fails "settings.json can't be read" config set autoplay on --global
 [ "$(cat "$AGWEB_ROOT/settings.json")" = "{" ] || fail "config rewrote an unreadable settings.json"
 check "workspace ur2 closed" -w ur2 close
+# An edit by hand counts from the very next command, one that keeps the file's size too.
+printf '{"global": {"autoplay": true }}' >"$AGWEB_ROOT/settings.json"
+check "autoplay  *on  *global" config get autoplay --global
+printf '{"global": {"autoplay": false}}' >"$AGWEB_ROOT/settings.json"
+check "autoplay  *off  *global" config get autoplay --global
 cp "$dir/settings.json" "$AGWEB_ROOT/settings.json"
 for name in selftest-bad selftest-down selftest-hx selftest-ur selftest-ur2; do
     "$agweb" -w "${name#selftest-}" close >/dev/null 2>&1

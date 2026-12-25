@@ -12,7 +12,7 @@ import Observation
     @ObservationIgnored var onChange: (() -> Void)?
     /// Nil when the file can't be read: every setting is at its default and no named profile loads.
     @ObservationIgnored private var cached: ConfigFile? = ConfigFile()
-    @ObservationIgnored private var stamp: String?
+    @ObservationIgnored private var stamp: Stamp?
     @ObservationIgnored private var loaded = false
     /// Bumped on every change, so the Settings tab redraws.
     private var revision = 0
@@ -67,14 +67,25 @@ import Observation
         onChange?()
     }
 
+    /// Tells one version of the file from the next. Every read of a setting looks at the disk, two for each tab after every
+    /// command (updateVisibility): FileManager's attributesOfItem took 45 µs a look, 16 ms a command at 200 tabs. lstat
+    /// takes 1 µs, so looks need no cache, which could give a profile's store a proxy setting that is out of date.
+    private struct Stamp: Equatable {
+        let inode: UInt64, size: Int64, seconds: Int, nanoseconds: Int
+
+        init?(_ path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            (inode, size) = (info.st_ino, info.st_size)
+            (seconds, nanoseconds) = (info.st_mtimespec.tv_sec, info.st_mtimespec.tv_nsec)
+        }
+    }
+
     /// A change made by hand reaches open tabs too, once anything reads a setting.
     private func reloadIfChanged(notify: Bool = true) {
-        let attributes = try? FileManager.default.attributesOfItem(atPath: Self.url.path)
-        let stamp = attributes.map { a in
-            "\((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0) \(a[.size] ?? 0) \(a[.systemFileNumber] ?? 0)"
-        }
+        let stamp = Stamp(Self.url.path)
         guard !loaded || stamp != self.stamp else { return }
-        if attributes == nil, !Settings.store.bool(forKey: Self.migratedKey) {
+        if stamp == nil, !Settings.store.bool(forKey: Self.migratedKey) {
             // Not loaded on failure: tried again on the next read, as 0.9 read proxies.json each time.
             guard migrate() else { cached = nil; return }
             if FileManager.default.fileExists(atPath: Self.url.path) { reloadIfChanged(notify: false); return }
@@ -82,7 +93,7 @@ import Observation
         let first = !loaded
         loaded = true
         self.stamp = stamp
-        cached = attributes == nil ? ConfigFile() : (try? Data(contentsOf: Self.url)).flatMap(ConfigFile.read)
+        cached = stamp == nil ? ConfigFile() : (try? Data(contentsOf: Self.url)).flatMap(ConfigFile.read)
         if notify, !first { DispatchQueue.main.async { [weak self] in self?.revision += 1; self?.onChange?() } }
     }
 
