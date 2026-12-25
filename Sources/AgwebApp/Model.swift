@@ -879,6 +879,10 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored private var expected: WKNavigation?
     /// Until then a commit or a failure can be an older navigation's.
     @ObservationIgnored private var expectedCommitted = false
+    /// WebKit has asked about a navigation and not reported it started.
+    @ObservationIgnored private var asked = false
+    /// WebKit has started one whose page hasn't come.
+    @ObservationIgnored private var started = false
     @ObservationIgnored private var downloadsAtLoad = 0
     @ObservationIgnored private var loadTimeout: Task<Void, Never>?
     @ObservationIgnored private var loadWatch: Task<Void, Never>?
@@ -1086,6 +1090,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         if let profile = workspace.profile { await Profiles.restoreSessionCookies(profile) }
         guard generation == loadGeneration else { return false }
         expectedCommitted = false
+        asked = false
         downloadsAtLoad = pageDownloads
         expected = url.isFileURL
             ? webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -1260,8 +1265,16 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored var oldLoad = false
     /// A navigation is on its way and its page hasn't come. One that fails leaves it set: WebKit then reports no load
     /// under way until the next one starts.
-    @ObservationIgnored private(set) var replacing = false
+    @ObservationIgnored private var replacing = false
     @ObservationIgnored private var committedAt = Date.distantPast
+    /// WebKit's last word of a navigation it hasn't reported the start of: 70 to 160 ms on a heavy page whose layout just
+    /// changed, up to 60 for another site. Not past 2 s, in case it never does.
+    @ObservationIgnored private var announcedAt = Date.distantPast
+    @ObservationIgnored private var announcedElsewhere = false
+    private var announced: Bool { Date().timeIntervalSince(announcedAt) < 2 }
+    /// Another page is on its way, so this one is no page to stop at.
+    var leaving: Bool { replacing || announced }
+    private func announce(_ url: URL) { (announcedAt, announcedElsewhere) = (Date(), url.host != webView.url?.host) }
     /// The load of the page that is here, while it goes on. Not afterwards: a page left open for days keeps asking.
     @ObservationIgnored var stillness: Stillness?
 
@@ -1277,11 +1290,36 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// For its first 2 s a page counts as coming: it may be about to send itself on, as a login's hop does on its load event.
     /// One the command itself brought (a click on a link, a reload) counts so until it has gone still (StuckLoad.swift).
     func pageComing(ours: Bool = true) async -> Bool {
-        var here: Bool { !replacing && (oldLoad || !ours) && Date().timeIntervalSince(committedAt) > 2 }
-        guard webView.isLoading else { return false }
+        if announced { await dropStopped() }
+        var here: Bool { !leaving && (oldLoad || !ours) && Date().timeIntervalSince(committedAt) > 2 }
+        guard webView.isLoading else { return announced }
         guard here, (try? await call(PageScripts.arrived, timeout: 1)) == "true" else { return await !goneStill() }
         // Again: the page's answer comes after WebKit's word of a navigation it had begun by then.
         return webView.isLoading && !here
+    }
+
+    /// Gives what a script started (a timer, a fast fetch, `history.back()`) 50 ms to leave the page. All 50, though the first
+    /// page may be here in 5: it may send itself on by a timer too. A page busy with its layout runs its timers later than
+    /// that.
+    func timeToLeave() async {
+        try? await Task.sleep(for: .milliseconds(50))
+        if !announced, !(replacing && webView.isLoading) { await dueTimersRun() }
+    }
+
+    /// Once this returns true, the timers due when it began have run: WebKit takes a script ahead of them, but not a second.
+    @discardableResult
+    private func dueTimersRun() async -> Bool {
+        for _ in 0..<2 { guard (try? await call("return ''", timeout: 1)) != nil else { return false } }
+        return true
+    }
+
+    /// WebKit says nothing when a page stops the navigation it announced before it starts (`window.stop()` on a heavy page).
+    /// By 0.15 s after WebKit's last word a page free to answer has started one (2 ms was the longest seen). Not another
+    /// site's, which starts in a process of its own.
+    private func dropStopped() async {
+        let word = announcedAt
+        guard !announcedElsewhere, Date().timeIntervalSince(word) > 0.15, await dueTimersRun() else { return }
+        if announcedAt == word { announcedAt = .distantPast }
     }
 
     /// The last input an agent and the person gave this tab, which decides whose clipboard a page's copy reaches
@@ -1326,7 +1364,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// Whether the page has asked its server something, or gone elsewhere, since the command started.
     func startedSomething() async -> Bool {
         let calls = try? await call(PageScripts.busySince, ["since": commandStart, "first": true], world: .page, timeout: 1)
-        return calls != "false" || replacing
+        return calls != "false" || leaving
     }
 
     func finishLoad(_ error: Error?) {
@@ -1341,7 +1379,19 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     private func isExpected(_ navigation: WKNavigation?) -> Bool { expected == nil || navigation === expected }
 
+    /// WebKit's private WKNavigationDelegate callbacks: a script's navigation (`location.href =`, a form it sends), before
+    /// WebKit asks about it, and its end. A javascript: address goes nowhere, and WebKit refuses a site's file: one unasked.
+    @objc(_webView:willPerformClientRedirectToURL:delay:)
+    func pageLeaves(_ webView: WKWebView, to url: URL, after delay: TimeInterval) {
+        if delay == 0, !["javascript", "file"].contains(url.scheme) { announce(url) }
+    }
+
+    @objc(_webViewDidCancelClientRedirect:)
+    func pageStays(_ webView: WKWebView) { announcedAt = .distantPast }
+
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        announcedAt = .distantPast
+        (asked, started) = (false, true)
         replacing = true
         oldLoad = false
     }
@@ -1350,7 +1400,11 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         commits += 1
         committedAt = Date()
         replacing = false
+        started = false
+        announcedAt = .distantPast
         follow(Stillness(at: committedAt))
+        // WebKit dropped the load waited for, or cancelled it for this one, whose end or stillness is the outcome.
+        if expected == nil, loadWaiter != nil { expected = navigation }
         // The page sent itself on (or reloaded) before it finished loading, as YouTube does for dark mode. WebKit then
         // reports nothing more for the replaced load, so a goto waiting for it ran into its timeout with the page there.
         if navigation === expected { expectedCommitted = true } else if expectedCommitted { expected = navigation }
@@ -1415,6 +1469,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        started = false
         resubmitAllowed = false
         errorPagePending = false
         // What the page went on to before it finished failed, and WebKit reports nothing more for the page itself.
@@ -1533,11 +1588,18 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         // Only a load that goes ahead: a cancelled or downloaded one doesn't replace the page whose method this records.
         if !navigationAction.shouldPerformDownload, navigationAction.targetFrame?.isMainFrame == true {
             loadingMethod = navigationAction.request.httpMethod
-            // WebKit reports the start later, up to 60 ms where another site needs a new process: past eval's look for
-            // one. A jump to a #fragment starts nothing.
+            // WebKit reports the start later. A jump to a #fragment starts nothing.
             if let url = navigationAction.request.url, webView.url.map({ Self.sameDocument($0, url) }) != true {
                 replacing = true
                 oldLoad = false
+                // Not for a server's redirect of the one under way: WebKit asks about that too, and reports no second start.
+                if !started {
+                    // Two questions and no start: WebKit dropped the first without a word, such as the load a goto waits for
+                    // when the page's own timer sends it on that moment, and the goto ran into its timeout.
+                    if asked { expected = nil }
+                    asked = true
+                    announce(url)
+                }
             }
         }
         decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
@@ -1642,6 +1704,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        (asked, started, announcedAt) = (false, false, .distantPast)
         errorPagePending = false
         // Unload.swift killed it on purpose: the next use reloads it.
         if awaitingExit {
