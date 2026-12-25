@@ -55,8 +55,21 @@ macOS naps agweb in the background, which stretches every timer a command waits 
 |---|---|
 | no activity | 0.72–0.88 s |
 | activity in `execute`, `.userInitiatedAllowingIdleSystemSleep` | 0.52–0.76 s |
-| activity in `handle`, plus `.latencyCritical` (shipped) | 0.37–0.38 s |
+| activity in `handle`, plus `.latencyCritical` (shipped until the next table) | 0.37–0.38 s |
 | `NSAppSleepDisabled` (App Nap off entirely) | 0.37–0.38 s |
+
+That activity began only once a command ran. Accepting the socket, reading the request and reaching the main actor came before it, at a napping app's background priority, so with every core busy they waited for a free one. With cores to spare there is no difference (`eval` 0.07 s, `goto` 0.34 s either way). `eval 1` after 4 s of quiet, window covered, 12 busy processes on 12 cores, 14 test instances up, the whole CLI call, 5 runs each, all but the first on probe builds:
+
+| Build | median | slowest |
+|---|---|---|
+| activity in `handle` | 2.75 s | 10.9 s |
+| and one taken as soon as the socket accepts | 4.13 s | 4.5 s |
+| and the socket's thread and queue at user-interactive QoS | 2.84 s | 12.5 s |
+| `NSAppSleepDisabled` in Info.plist (macOS 27 napped the app all the same) | 2.01 s | 12.9 s |
+| one plain activity for the app's life, `.latencyCritical` per command | 0.29 s | 0.43 s |
+| one `.latencyCritical` activity for the app's life (shipped) | 0.25 s | 0.25 s |
+
+At rest, a covered window: no difference with no tabs or a still page (0.04% of a core, 2 wakeups/s). A hidden page running a timer, until WebKit suspends it, wakes a display link in the app: 0.30% of a core and 33 wakeups/s, 0.18% and 10 when napping. The pages' own CPU, their suspension after about 5 minutes and the Mac's sleep (`pmset -g assertions`) don't change.
 
 ## Other commands
 

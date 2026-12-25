@@ -345,10 +345,6 @@ final class Browser {
 
     /// Commands for one workspace run one at a time, in arrival order; different workspaces run concurrently.
     func handle(_ request: Request, client: Client? = nil) async -> Response {
-        // agweb works in the background, where App Nap would throttle its timers and main thread: a goto after idle took
-        // 0.75 s instead of 0.37 s. Only while a command waits or runs; idle pages may still nap.
-        let activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "an agent's command")
-        defer { ProcessInfo.processInfo.endActivity(activity) }
         let turn = Turn(command: request.command)
         client?.onHangUp { [weak self] in Task { @MainActor in self?.leftBy(request.workspace, turn) } }
         let response = await enqueue(request, turn)
@@ -464,7 +460,7 @@ final class Browser {
 
     private func execute(_ request: Request) async -> Response {
         defer {
-            // A fill or click on a password field; the timer would also catch it, later if App Nap slows it.
+            // A fill or click on a password field; the timer would also catch it, up to half a second later.
             releaseSecureInput()
             if let workspace = model.workspaces.first(where: { $0.name == request.workspace }) {
                 // Its own command ran (global ones like `list` leave it unbusy): an hour-long `ask` ends as use, for the

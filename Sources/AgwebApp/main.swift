@@ -3,6 +3,12 @@ import AgwebCore
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Keeps agweb out of App Nap for as long as it runs: it works in the background, where a nap throttles its timers
+    /// and main thread (a goto after idle took 0.75 s instead of 0.37 s) and drops it to background priority. Taken
+    /// only once a command runs, it came too late: accepting the socket and reaching the main actor still waited for a
+    /// free core, seconds on a busy Mac. The Mac may still go to sleep, and idle pages still slow down and get
+    /// suspended: their processes nap on their own.
+    private let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "agents' commands")
     let browser = Browser()
     let installs = InstallActions()
 
