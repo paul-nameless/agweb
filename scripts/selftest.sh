@@ -926,6 +926,10 @@ check "URL: http://127.0.0.1:$port/index.html?sso" -w tabs3 goto "http://127.0.0
 check "redirected (URL shows where it landed)" -w tabs3 goto "http://127.0.0.1:$port/x?to=http://localhost:$port/index.html%3Fbounced"
 check "Page" -w tabs3 eval "location.href = '/index.html?evalnav'"
 check '"?evalnav"' -w tabs3 eval 'location.search'
+# Also a page sent on only after the eval's answer: by a timer, or by WebKit once it is through a heavy page's layout.
+check "index.html?timer" -w tabs3 eval "setTimeout(() => { location.href = '/index.html?timer' }, 20)"
+check "index.html?heavy" -w tabs3 eval "() => { document.body.insertAdjacentHTML('beforeend', '<p><input><button>b</button></p>'.repeat(20000)); location.href = '/index.html?heavy' }"
+check '"?heavy"' -w tabs3 eval location.search
 fails "up to 600000" -w tabs3 wait '#b' --timeout=700000
 check "Page" -w tabs3 goto "$u"
 check "Safari/" -w tabs3 eval navigator.userAgent

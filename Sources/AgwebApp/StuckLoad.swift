@@ -8,7 +8,7 @@ extension Tab {
     /// Whether to stop waiting for the load under way: the page is there and still, by Stillness's rule. An event then
     /// names what is still to come, and the load goes on, no longer the command's to wait for.
     func goneStill() async -> Bool {
-        guard let before = stillness, webView.isLoading, !replacing, Date().timeIntervalSince(before.lookedAt) >= 0.5 else { return false }
+        guard let before = stillness, webView.isLoading, !leaving, Date().timeIntervalSince(before.lookedAt) >= 0.5 else { return false }
         stillness?.lookedAt = Date()
         let growth = try? await call(PageScripts.growth, timeout: 1)
         stillness?.looked(growth, at: Date())
@@ -17,7 +17,7 @@ extension Tab {
               let answer = try? await call(PageScripts.extent, ["frames": quiet.frames], timeout: 1),
               let extent = Stillness.Extent(rawValue: answer),
               // Again: the page may have moved, gone or finished meanwhile.
-              let now = stillness, now.mayEnd(extent, at: Date()), webView.isLoading, !replacing else { return false }
+              let now = stillness, now.mayEnd(extent, at: Date()), webView.isLoading, !leaving else { return false }
         oldLoad = true
         events.append(now.note(extent))
         return true

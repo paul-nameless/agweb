@@ -1150,9 +1150,14 @@ final class Browser {
                 throw Failure(failure.description + "; a cross-origin or sandboxed frame's document isn't reachable from the page: "
                               + "snapshot the frame's ref to list the refs inside it, then eval with one of them, which runs in the frame (el.ownerDocument is its document)")
             }
-            // `location.href = …` returns before the page goes; the next command must see the new one, not the old.
-            try? await Task.sleep(for: .milliseconds(50))
-            if await tab.pageComing() { await tab.settle() }
+            // `location.href = …` returns before the page goes, and a timer may send it on later still; the next command must
+            // see the new page, not the old. Code that only reads starts nothing: the wait was 50 of an eval's 57 ms.
+            var wait = !EvalCode.onlyReads(args[0])
+            if !wait { wait = await tab.pageComing() }
+            if wait {
+                await tab.timeToLeave()
+                if await tab.pageComing() { await tab.settle() }
+            }
             return [.result(result, format: .json)] + describe(tab)
         case "scroll-into-view":
             let target = try arg(0, "target")
