@@ -131,12 +131,12 @@ enum NativeInput {
         var button: MouseButton?
     }
 
-    /// Key events go to the first responder's text input path, so the tab must be first responder while
-    /// they are processed. The caller restores the previous responder afterwards. `phases` picks keydown,
-    /// keyup or both; a lone modifier (`keydown Shift`) changes `held` instead of typing.
+    /// A key-down goes to the first responder's text input path, so the tab must be first responder while
+    /// it is processed; the caller restores the previous responder afterwards. A key-up needs no keyboard: the page gets
+    /// it either way. `phases` picks keydown, keyup or both; a lone modifier (`keydown Shift`) changes `held` instead of typing.
     static func press(_ webView: WKWebView, combo: String, phases: [NSEvent.EventType] = [.keyDown, .keyUp], held: inout Held) throws {
         guard let window = webView.window else { throw Failure("tab has no window to receive input") }
-        window.makeFirstResponder(webView)
+        if phases.contains(.keyDown) { window.makeFirstResponder(webView) }
         if let (modifier, code) = modifierKeys[combo.lowercased()] {
             for phase in phases {
                 if phase == .keyDown { held.modifiers.insert(modifier) } else { held.modifiers.remove(modifier) }

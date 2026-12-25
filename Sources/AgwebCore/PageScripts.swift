@@ -989,6 +989,13 @@ public enum PageScripts {
     return !e ? '' : e.tagName === 'SELECT' ? 'select' : e.tagName === 'INPUT' ? (e.getAttribute('type') || 'text').toLowerCase() : '';
     """
 
+    /// The focus is where text goes, a field or a rich editor. False for one in a cross-origin frame, which can't be seen from here.
+    public static let inTextField = """
+    let e = document.activeElement;
+    for (let inner; inner = e?.contentDocument?.activeElement || e?.shadowRoot?.activeElement;) e = inner;
+    return String(!!e?.isContentEditable || !!e?.matches('textarea, input:not([type=button], [type=submit], [type=reset], [type=image], [type=file], [type=checkbox], [type=radio], [type=range])'));
+    """
+
     public static let viewport = """
     return JSON.stringify({ viewportWidth: innerWidth, viewportHeight: innerHeight });
     """
