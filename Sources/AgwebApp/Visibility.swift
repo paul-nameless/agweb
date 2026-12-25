@@ -48,6 +48,7 @@ extension Browser {
         tab.workspace.actedOn = tab
         tab.workspace.working(on: tab)
         tab.markUsed()
+        tab.commandStarts()
         guard mainWindow.isHidden(tab.webView) else { return }
         setHidden(tab, false)
         guard tab.pendingURL == nil, !tab.unloaded else { return }

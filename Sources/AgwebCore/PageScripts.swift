@@ -976,6 +976,12 @@ public enum PageScripts {
     return String(document.readyState === 'complete' && !(window.__agwebPending > 0));
     """
 
+    /// The page's own HTML is all in. By its bytes too, not only readyState: a script tag whose file never comes stops the
+    /// parser for good.
+    public static let arrived = """
+    return String(document.readyState !== 'loading' || performance.getEntriesByType('navigation')[0]?.responseEnd > 0);
+    """
+
     /// Page world: whether a fetch or XHR started at or after `since` (ms since 1970) is still in flight. Only the
     /// calls found on the `first` look count, or a long poll the page reopens after each answer would hold it.
     public static let busySince = """

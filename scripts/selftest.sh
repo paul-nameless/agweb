@@ -970,6 +970,16 @@ check 'text: "dolor sit.*the Data Processor clause"' -w tabs3 find "Data Process
 # A slow page: goto's --timeout sets how long it waits, and the error says how to wait for the rest.
 fails "timed out after 0.5 s waiting for the page to load; it may still be loading: wait --load" -w tabs3 goto "$u?delay=2000" --timeout=500
 check "the page to load" -w tabs3 wait --load --timeout=10000
+# Beside an image that never answers, a command waits for what it starts, not for that load.
+printf '<title>Hung</title><h1>here</h1><a id=go href="index.html?left">go</a><img src="x.png?delay=60000">' > "$dir/hung.html"
+fails "timed out after 2.5 s" -w tabs3 goto "http://127.0.0.1:$port/hung.html" --timeout=2500
+start=$(now)
+check '"here"' -w tabs3 eval "document.querySelector('h1').textContent"
+check "already true" -w tabs3 wait h1
+check "Title: Hung" -w tabs3 click h1
+/usr/bin/python3 -c "import sys; sys.exit(0 if $(now) - $start < 8 else 1)" || fail "an eval, a wait and a click beside a hung image took over 8 s"
+check "index.html?left" -w tabs3 click '#go'
+check '"?left"' -w tabs3 eval location.search
 # A port nobody listens on (port 1 is one WebKit refuses outright, and macOS 26's WebKit answers that with about:blank).
 dead=$(/usr/bin/python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 fails "navigation failed.* at http://127.0.0.1:$dead/" -w tabs3 goto "http://127.0.0.1:$dead/"

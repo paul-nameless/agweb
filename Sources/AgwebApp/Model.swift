@@ -1242,7 +1242,33 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     }
 
     /// When the running command started, in ms since 1970, the clock the page's network hook stamps calls with.
-    @ObservationIgnored var commandStart = 0.0
+    @ObservationIgnored private(set) var commandStart = 0.0
+    /// The load under way began before the running command, its page is here, and nothing has navigated the tab since: not
+    /// the command's doing.
+    @ObservationIgnored private var oldLoad = false
+    /// A navigation is on its way and its page hasn't come. One that fails leaves it set: WebKit then reports no load
+    /// under way until the next one starts.
+    @ObservationIgnored private var replacing = false
+    @ObservationIgnored private var committedAt = Date.distantPast
+
+    /// The command's own calls and navigations are those from here on.
+    func commandStarts() {
+        commandStart = Date().timeIntervalSince1970 * 1000
+        oldLoad = webView.isLoading && !replacing
+    }
+
+    /// Whether to wait for the load under way: one the command may have started (`ours`; `wait` starts none), or a page
+    /// still coming, its own HTML included, since the reply and the next command would read half of it. Not for what a
+    /// page that is here still asks for: one image or tracker that never answers held every command on it for 10 to 15 s.
+    /// For its first 2 s a page counts as coming: it may be about to send itself on, as a login's hop does on its load event.
+    func pageComing(ours: Bool = true) async -> Bool {
+        var here: Bool { !replacing && (oldLoad || !ours) && Date().timeIntervalSince(committedAt) > 2 }
+        guard webView.isLoading else { return false }
+        guard here, (try? await call(PageScripts.arrived, timeout: 1)) == "true" else { return true }
+        // Again: the page's answer comes after WebKit's word of a navigation it had begun by then.
+        return webView.isLoading && !here
+    }
+
     /// The last input an agent and the person gave this tab, which decides whose clipboard a page's copy reaches
     /// (ClipboardRouting.swift). The agent's: each command that acts on the page or runs page code there, and each
     /// native click or key it sends.
@@ -1250,13 +1276,15 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     @ObservationIgnored var personInputAt = Date.distantPast
 
     /// After an action that may navigate: give it a moment to start, then wait for it to settle, and for the fetch
-    /// and XHR calls it started, so the next snapshot sees the page's answer. Older calls (long polls) don't count.
+    /// and XHR calls it started, so the next snapshot sees the page's answer. Older calls (long polls) and an older
+    /// load's images and scripts don't count.
     func settle() async {
         try? await Task.sleep(for: .milliseconds(150))
         let deadline = Date().addingTimeInterval(15)
-        while webView.isLoading, Date() < deadline {
+        while await pageComing(), Date() < deadline {
             try? await Task.sleep(for: .milliseconds(100))
         }
+        let besideOldLoad = webView.isLoading
         let network = Date().addingTimeInterval(5)
         var waited = false, first = true
         while Date() < network {
@@ -1273,6 +1301,11 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         }
         // The page renders the answer just after the call ends.
         if waited { try? await Task.sleep(for: .milliseconds(50)) }
+        // A page may go on once its call is answered (a login). Only beside an old load, where sitting that load out used
+        // to cover it: on a finished page the reply never waited for this.
+        while besideOldLoad, await pageComing(), Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     func finishLoad(_ error: Error?) {
@@ -1286,8 +1319,15 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
 
     private func isExpected(_ navigation: WKNavigation?) -> Bool { expected == nil || navigation === expected }
 
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        replacing = true
+        oldLoad = false
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         commits += 1
+        committedAt = Date()
+        replacing = false
         // The page sent itself on (or reloaded) before it finished loading, as YouTube does for dark mode. WebKit then
         // reports nothing more for the replaced load, so a goto waiting for it ran into its timeout with the page there.
         if navigation === expected { expectedCommitted = true } else if expectedCommitted { expected = navigation }
@@ -1469,6 +1509,12 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         // Only a load that goes ahead: a cancelled or downloaded one doesn't replace the page whose method this records.
         if !navigationAction.shouldPerformDownload, navigationAction.targetFrame?.isMainFrame == true {
             loadingMethod = navigationAction.request.httpMethod
+            // WebKit reports the start later, up to 60 ms where another site needs a new process: past eval's look for
+            // one. A jump to a #fragment starts nothing.
+            if let url = navigationAction.request.url, webView.url.map({ Self.sameDocument($0, url) }) != true {
+                replacing = true
+                oldLoad = false
+            }
         }
         decisionHandler(navigationAction.shouldPerformDownload ? .download : .allow)
     }
