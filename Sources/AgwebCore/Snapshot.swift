@@ -158,14 +158,10 @@ public enum Snapshot {
     /// lines that follow it in the same container (a heading's form fields and buttons); nil when none match.
     public static func find(_ query: String, in tree: String, max: Int, after: Int = 10) -> (tree: String, matches: Int)? {
         let lines = Output.lines(tree)
-        // ASCII query, ASCII line: the tree lowercased once and searched with the standard library, where Foundation's
-        // case-insensitive range(of:) on every line took 0.8 s over 165,000 lines (lowercasing keeps every line break, so
-        // the line numbers agree). Anything else keeps Foundation's full case folding: strasse finds Straße, οδος ΟΔΟΣ.
-        let ascii = query.allSatisfy(\.isASCII), needle = query.lowercased()
-        let lowered = ascii ? Output.lines(tree.lowercased()) : []
+        let needle = folded(query[...])
         let hits = lines.indices.filter { index in
-            ascii && lines[index].utf8.allSatisfy({ $0 < 128 }) ? lowered[index].contains(needle)
-                : lines[index].range(of: query, options: .caseInsensitive) != nil
+            guard let needle, let line = folded(lines[index]) else { return lines[index].range(of: query, options: .caseInsensitive) != nil }
+            return !needle.isEmpty && memmem(line, line.count, needle, needle.count) != nil
         }
         // A cut cell or link whose own text line, right below it, matches too counts once, as that line: it holds the
         // text whole, and the cell's line still shows as its context.
@@ -200,6 +196,48 @@ public enum Snapshot {
         if matching.count > max { out.append("- (\(matching.count - max) more; --max-results to see them)") }
         return (out.joined(separator: "\n"), matching.count)
     }
+
+    /// The bytes of `text` in lower case, for a search by bytes; nil when it holds a character outside `plain`, which only
+    /// Foundation's full case folding compares right: strasse finds Straße. Foundation's search on every line took 1.7 s
+    /// over 165,000 lines of Russian, this 0.06 s.
+    private static func folded(_ text: Substring) -> [UInt8]? {
+        let plain = plain
+        var out: [UInt8] = []
+        out.reserveCapacity(text.utf8.count)
+        for scalar in text.unicodeScalars {
+            let value = scalar.value
+            if value < 0x80 {
+                out.append(value &- 0x41 < 26 ? UInt8(value) + 32 : UInt8(value))
+            } else if value < 0x800, case let lower = plain[Int(value)], lower != 0 {
+                out.append(UInt8(0xC0 | lower >> 6))
+                out.append(UInt8(0x80 | lower & 0x3F))
+            } else if (0x2010...0x2027).contains(value) || (0x20A0...0x20BF).contains(value) || value == 0x2116 {
+                // – — “ ” • … € ₽ №: no case.
+                out.append(contentsOf: UTF8.encode(scalar)!)
+            } else {
+                return nil
+            }
+        }
+        return out
+    }
+
+    /// Latin-1's, Greek's and Cyrillic's characters that fold to one character and join no neighbour, each with its lower
+    /// case; 0 for the rest: ß (ss), µ (Greek's μ), ΐ and ΰ (three characters), a soft hyphen, accents on their own. Among
+    /// these, two are the same to Foundation exactly when their lower case is.
+    private static let plain: [UInt16] = {
+        var table = [UInt16](repeating: 0, count: 0x800)
+        func add(_ range: ClosedRange<Int>, _ lower: (Int) -> Int = { $0 }) { for value in range { table[value] = UInt16(lower(value)) } }
+        add(0xA0...0xAC); add(0xAE...0xB4); add(0xB6...0xBF)
+        add(0xC0...0xDE) { $0 == 0xD7 ? $0 : $0 + 32 }; add(0xE0...0xFF)
+        add(0x391...0x3A1) { $0 + 32 }; add(0x3A3...0x3AB) { $0 + 32 }
+        add(0x3AC...0x3AF); add(0x3B1...0x3CE)
+        // The final sigma too.
+        add(0x3C2...0x3C2) { $0 + 1 }
+        add(0x386...0x386) { _ in 0x3AC }; add(0x388...0x38A) { $0 + 37 }; add(0x38C...0x38C) { _ in 0x3CC }; add(0x38E...0x38F) { $0 + 63 }
+        add(0x400...0x40F) { $0 + 80 }; add(0x410...0x42F) { $0 + 32 }; add(0x430...0x45F)
+        add(0x48A...0x4BF) { $0 | 1 }; add(0x4D0...0x52F) { $0 | 1 }
+        return table
+    }()
 
     /// Each quoted text in the line (a name, a text, a value) cut to `limit` characters, ending in "…" as the page
     /// script cuts a snapshot's.
