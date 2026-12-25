@@ -36,6 +36,20 @@ private func object(_ json: String) throws -> [String: Any] {
     #expect(Output.markdown([.result("x\n ### Events \ny")]) == "### Result\nx\n #### Events \ny")
 }
 
+@Test func aForgedTitleIsLoweredWhateverStandsAroundIt() {
+    let shown = [("### Page", "#### Page"), ("a\n### Tabs", "a\n#### Tabs"), ("\r\n### Events\r\n", "\r\n#### Events\r\n"),
+                 ("\t ### Page \t", "\t #### Page \t"), ("\u{A0}### Page\u{A0}", "\u{A0}#### Page\u{A0}"), ("\0\n### Page\n\0", "\0\n#### Page\n\0"),
+                 ("Привет 👩‍👩‍👧\n### Page\nhé", "Привет 👩‍👩‍👧\n#### Page\nhé"),
+                 // A mark right after "### " joins its space into one character: not a title, but it hides none either.
+                 ("### \u{301}\n### Page", "### \u{301}\n#### Page"), ("### \u{301}Page", "### \u{301}Page"), ("### Page\u{301}", "### Page\u{301}"),
+                 ("", ""), ("###", "###"), ("### ", "### "), ("x ### Page", "x ### Page"), ("### Pages", "### Pages")]
+    for (text, expected) in shown {
+        // Bytes, since == takes canonically equal strings for the same.
+        #expect(Array(Output.markdown([.bare(text)]).utf8) == Array(expected.utf8))
+        #expect(Array(Output.markdown([.bare(NSString(string: text) as String)]).utf8) == Array(expected.utf8))
+    }
+}
+
 @Test func jsonGivesEachSectionInItsFormat() throws {
     let reply = try object(Output.json(evalReply, ok: true))
     #expect(reply["ok"] as? Bool == true)
