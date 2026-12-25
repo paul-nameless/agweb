@@ -882,7 +882,6 @@ final class Browser {
             guard Commands.all.contains(request.command) else { throw Failure(Commands.unknown(request.command)) }
             throw Failure("workspace has no tabs; run tab-new")
         }
-        tab.commandStart = Date().timeIntervalSince1970 * 1000
         await wake(tab)
         // A tab reopened at launch loads on first use.
         if request.command != "goto" { try await tab.loadIfPending() }
@@ -905,7 +904,7 @@ final class Browser {
         if options["js"] == nil {
             for target in targets where request.command != "upload" { try await awaitTarget(tab, target, request.command, options) }
             // Calls the page made while the action waited are not the action's.
-            tab.commandStart = Date().timeIntervalSince1970 * 1000
+            tab.commandStarts()
         }
         // After the wait, so the element is there; a --js click and an upload act on it too.
         // A ref as a container counts too: a list refilling the row the agent scoped to is the same refill.
@@ -920,7 +919,7 @@ final class Browser {
             tab.snapshots[""] = try? await snapshotTree(tab, "")
             tab.baselineCommits = commits
             // Calls the page made meanwhile are not the action's.
-            tab.commandStart = Date().timeIntervalSince1970 * 1000
+            tab.commandStarts()
         }
         let urlBefore = tab.currentURL
 
@@ -1152,7 +1151,7 @@ final class Browser {
             }
             // `location.href = …` returns before the page goes; the next command must see the new one, not the old.
             try? await Task.sleep(for: .milliseconds(50))
-            if tab.webView.isLoading { await tab.settle() }
+            if await tab.pageComing() { await tab.settle() }
             return [.result(result, format: .json)] + describe(tab)
         case "scroll-into-view":
             let target = try arg(0, "target")
@@ -1186,7 +1185,7 @@ final class Browser {
             let (result, found) = try await wait(tab, args.first, options)
             // A wait --url can end mid-redirect, and the snapshot for Changes would stall on the next page.
             let deadline = Date().addingTimeInterval(10)
-            while found.webView.isLoading, Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
+            while await found.pageComing(ours: false), Date() < deadline { try? await Task.sleep(for: .milliseconds(100)) }
             // Matched in a tab the page opened: that tab's page, after the opener's events ("popup opened as tab 1").
             if found !== tab {
                 found.events.insert(contentsOf: tab.events, at: 0)
