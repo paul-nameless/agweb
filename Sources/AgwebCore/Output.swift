@@ -65,7 +65,11 @@ public enum Output {
     static let contextTitles: Set = ["### Page", "### Tabs", "### Events"]
 
     static func demoted(_ text: String) -> String {
-        guard text.contains("### ") else { return text }
+        // The bytes, through memmem: String's own contains compares grapheme clusters, 23 ms a megabyte of reply, and
+        // utf8.contains takes 138. Every title has these bytes, so a text without them has nothing to lower; the lines
+        // below decide about the rest.
+        var bytes = text
+        guard bytes.withUTF8({ memmem($0.baseAddress, $0.count, "### ", 4) != nil }) else { return text }
         // Split on the newline byte, so "x\r\n### Page" is caught as well. Spaces around it too (" ### Events "): a
         // reader takes that for the title as well.
         return lines(text).map { line in
