@@ -43,8 +43,10 @@ extension Browser {
     }
 
     /// Before a command on `tab`: shown, so rAF, hover and rendering run again, and kept awake after the command. A
-    /// page shown again refetches on visibilitychange (SWR, React Query), so the command waits for that first.
-    func wake(_ tab: Tab) async {
+    /// page shown again refetches on visibilitychange (SWR, React Query), so the command waits for that first. `url`:
+    /// where a goto or open takes the tab. It needs nothing from the page it leaves, unless that page has just asked its
+    /// server something: an answer that sends it to its login would take the tab from the goto.
+    func wake(_ tab: Tab, to url: URL? = nil) async {
         tab.workspace.actedOn = tab
         tab.workspace.working(on: tab)
         tab.markUsed()
@@ -53,6 +55,7 @@ extension Browser {
         setHidden(tab, false)
         guard tab.pendingURL == nil, !tab.unloaded else { return }
         await tab.activityStateApplied()
+        if let url, !tab.staysOnPage(url), await !tab.startedSomething() { return }
         await tab.settle()
     }
 

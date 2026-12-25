@@ -692,7 +692,7 @@ final class Browser {
             mainWindow.showQuietly()
             let tab = workspace.current ?? addTab(to: workspace)
             tab.agentInputAt = Date()
-            await wake(tab)
+            await wake(tab, to: args.first.flatMap { try? Address.url($0) })
             // A failed one too: its error page is where the agent left the tab.
             defer { tab.markSeen() }
             if let text = args.first {
@@ -883,7 +883,7 @@ final class Browser {
             guard Commands.all.contains(request.command) else { throw Failure(Commands.unknown(request.command)) }
             throw Failure("workspace has no tabs; run tab-new")
         }
-        await wake(tab)
+        await wake(tab, to: request.command == "goto" ? args.first.flatMap { try? Address.url($0) } : nil)
         // A tab reopened at launch loads on first use.
         if request.command != "goto" { try await tab.loadIfPending() }
         // Their scripts run with a user gesture too (a --js click, eval), so the page may copy. After the load: a page

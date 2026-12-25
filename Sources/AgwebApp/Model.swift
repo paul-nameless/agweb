@@ -1022,9 +1022,8 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         initialLoad = nil
         unloaded = false
         await endOfUnload()
-        // A fragment-only change is a same-document navigation; WebKit sends no didFinish for it.
-        // Not from the error page, which only stands in for its address.
-        if headers.isEmpty, !showsLoadError, let current = webView.url, Self.sameDocument(current, url) {
+        // WebKit sends no didFinish for it.
+        if headers.isEmpty, staysOnPage(url) {
             webView.load(URLRequest(url: url))
             try? await Task.sleep(for: .milliseconds(100))
             return
@@ -1109,6 +1108,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         let path = url.path(percentEncoded: false)
         return path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path.isEmpty ? "/" : path
     }
+
+    /// A fragment-only change is a same-document navigation. Not from the error page, which only stands in for its address.
+    func staysOnPage(_ url: URL) -> Bool { !showsLoadError && webView.url.map { Self.sameDocument($0, url) } == true }
 
     private static func sameDocument(_ a: URL, _ b: URL) -> Bool {
         guard b.fragment != nil, var ca = URLComponents(url: a, resolvingAgainstBaseURL: false),
@@ -1319,6 +1321,12 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         while besideOldLoad, await pageComing(), Date() < deadline {
             try? await Task.sleep(for: .milliseconds(100))
         }
+    }
+
+    /// Whether the page has asked its server something, or gone elsewhere, since the command started.
+    func startedSomething() async -> Bool {
+        let calls = try? await call(PageScripts.busySince, ["since": commandStart, "first": true], world: .page, timeout: 1)
+        return calls != "false" || replacing
     }
 
     func finishLoad(_ error: Error?) {
