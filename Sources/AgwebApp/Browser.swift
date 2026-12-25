@@ -544,7 +544,7 @@ final class Browser {
             return args[i]
         }
         // These read no target as the whole page; an empty one is an unset shell variable, not that.
-        if ["snapshot", "markdown", "highlight"].contains(request.command), let target = args.first, target.trimmingCharacters(in: .whitespaces).isEmpty {
+        if ["snapshot", "markdown", "links", "highlight"].contains(request.command), let target = args.first, target.trimmingCharacters(in: .whitespaces).isEmpty {
             throw Failure("invalid selector \"\(target)\": \(PageScripts.emptyTarget)")
         }
 
@@ -993,6 +993,23 @@ final class Browser {
                 lines = lines.prefix(PageScripts.maxSnapshotLines) + ["- (cut at \(PageScripts.maxSnapshotLines) lines; find --filename saves every match)"] + (more.map { [$0] } ?? [])
             }
             return describe(tab) + [Section("Found", "\(found.matches) line\(found.matches == 1 ? "" : "s") matching \(query.debugDescription)\n" + lines.joined(separator: "\n"), format: .lines)]
+        case "links":
+            guard let max = Int(options["max-results"] ?? "100"), max > 0 else { throw Failure("--max-results is a number above 0") }
+            let filter = options["filter"] ?? ""
+            let json = try await tab.call(PageScripts.links, ["target": args.first ?? "", "filter": filter])
+            let reply = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] ?? [:]
+            let links = reply["links"] as? [[String]] ?? [], total = reply["total"] as? Int ?? 0
+            if links.isEmpty, total > 0 { throw Failure("no link matches \(filter.debugDescription) (\(total) links here)") }
+            if links.isEmpty { return describe(tab) + [Section("Links", "no links here", format: .lines)] }
+            let lines = links.map { link in
+                let name = link[1].replacingOccurrences(of: "[", with: "\\[").replacingOccurrences(of: "]", with: "\\]")
+                let url = link[0].contains(where: { "()".contains($0) }) ? "<\(link[0])>" : link[0]
+                return "- [\(name)](\(url))"
+            }
+            let shown = options["whole"] != nil ? lines[...] : lines.prefix(max)
+            let head = "\(links.count) link\(links.count == 1 ? "" : "s")" + (filter.isEmpty ? "" : " matching \(filter.debugDescription), of \(total)")
+            let more = lines.count > shown.count ? ["- (\(lines.count - shown.count) more; --max-results to see them)"] : []
+            return describe(tab) + [Section("Links", ([head] + shown + more).joined(separator: "\n"), format: .lines)]
         case "markdown":
             let all = options["all"] != nil
             let text = try await pageText(tab, target: args.first, all: all)

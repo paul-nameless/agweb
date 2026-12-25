@@ -314,6 +314,19 @@ check '!\[Tiny dot\](<data:image/png… [0-9]* KB cut>)' -w lst --raw markdown
 check "2 inline images" -w lst markdown
 check 'lazy-real.jpg' -w lst --raw markdown
 lacks "base64" -w lst markdown --all
+# links: every address once with its text, absolute; a filter on text or URL; the cap and where to find the rest.
+check '^60 links$' -w lst --raw links
+check '^- \[Story number 7 about something new today\](http://127.0.0.1:[0-9]*/s7)$' -w lst --raw links --filter='number 7 '
+check '^1 link matching "/s42$", of 60$' -w lst --raw links --filter='/s42$'
+check '^- (50 more; --max-results to see them)$' -w lst --raw links --max-results=10
+check '^- \[Story number 1 about something new today\](http://127.0.0.1:[0-9]*/s1)$' -w lst --raw links 'li >> nth=0'
+fails 'no link matches "nowhere" (60 links here)' -w lst links --filter=nowhere
+fails "not a regular expression" -w lst links --filter='('
+check "Page" -w lst eval "() => { document.body.insertAdjacentHTML('beforeend', '<iframe id=lf></iframe><div id=lh></div><svg id=ls><a href=/insvg><text>In svg</text></a></svg>'); lf.contentDocument.body.innerHTML = '<a href=/inframe>In frame</a>'; lh.attachShadow({ mode: 'open' }).innerHTML = '<a href=/inshadow>In shadow</a>' }"
+check '^- \[In frame\](http://127.0.0.1:[0-9]*/inframe)$' -w lst --raw links '#lf'
+check '^- \[In shadow\](http://127.0.0.1:[0-9]*/inshadow)$' -w lst --raw links '#lh'
+check '^- \[In svg\](http://127.0.0.1:[0-9]*/insvg)$' -w lst --raw links '#ls'
+check '^63 links$' -w lst --raw links
 check "Page" -w lst goto "http://127.0.0.1:$port/story.html"
 check "main content only: [0-9]* of [0-9]* words on the page; markdown --all for all of it" -w lst markdown
 lacks "Story number 60" -w lst --raw markdown

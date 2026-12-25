@@ -92,6 +92,7 @@ agweb -w t wait 1500 # fixed pause; last resort
 agweb -w t --raw markdown # an article as markdown; a listing or other page with no article comes back whole
 agweb -w t --raw markdown e12 # one element; on a feed or listing, the list's container reads cleaner than the page
 agweb -w t --raw markdown --all # the whole page: the article can leave out plans, prices or sidebars
+agweb -w t --raw links --filter='\.pdf$' # every link as [text](absolute url), one per address, a menu's hidden ones too; instead of an eval over a[href]
 agweb -w t snapshot e12 # structure: rows, cells, links, with refs to act on
 agweb -w t --raw eval "[...document.querySelectorAll('table tr')].map(r => [...r.cells].map(c => c.innerText.trim()).join(' | ')).join('\n')"
 agweb -w t --raw eval "[...document.querySelectorAll('article')].map(a => ({title: a.querySelector('h2')?.innerText, url: a.querySelector('a')?.href}))" # records as JSON: each field read inside its row, so a missing one can't shift the others

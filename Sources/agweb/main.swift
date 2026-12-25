@@ -28,6 +28,9 @@ Targets: a snapshot ref (e12), role=button[name="Save"] (a substring; a whole-na
   find <text>                   the whole page's snapshot lines containing text, each with the lines above it and up to
                                 10 after it in its container (--max-results=20; --filename saves every match)
   markdown [target]             the page's main content (an article) or one element as markdown (--all: the whole page)
+  links [target]                every link on the page (or in one element) as [text](url), one per address, hidden
+                                ones and those in shadow roots and same-origin frames included (--filter=regexp on
+                                text or URL; --max-results=100; --filename saves all)
   click <target> [right|middle] native trusted click: the pointer glides there like a person's (--js: element.click());
                                 fails if something covers the target, such as a cookie dialog (--force: click anyway)
   dblclick <target>             native double click
@@ -152,7 +155,7 @@ Targets: a snapshot ref (e12), role=button[name="Save"] (a substring; a whole-na
 --timeout=MS                    actions wait this long for their target to show (default 5000) and for anything covering it
                                 to go (default 1000); 0: don't wait; wait: 30000; goto, open and tab-new: for the page to
                                 load (default 30000)
---filename=PATH                 snapshot, find, markdown, eval, request and response-body: write the answer to a file instead
+--filename=PATH                 snapshot, find, links, markdown, eval, request and response-body: write the answer to a file instead
 --download-dir=DIR              where downloads nobody named go (default $AGWEB_DOWNLOAD_DIR, else .agweb/)
 --raw                           print only the answer (eval's value, a snapshot, tab-list's tabs), eval's strings unquoted; events and notes go to stderr
 --json                          print the reply as one JSON object: ok, then each section by name (error on a failure)
@@ -451,8 +454,8 @@ case "state-load":
     guard let data = FileManager.default.contents(atPath: file) else { fail("cannot read \(file)") }
     args = [String(decoding: data, as: UTF8.self)]
     writeAnswerTo = nil
-case "snapshot" where writeAnswerTo != nil, "find" where writeAnswerTo != nil:
-    // A file takes every line (and every match); the 2000-line cap is for what an agent reads.
+case "snapshot" where writeAnswerTo != nil, "find" where writeAnswerTo != nil, "links" where writeAnswerTo != nil:
+    // A file takes every line (and every match or link); the caps are for what an agent reads.
     options["whole"] = ""
 case "open", "goto", "tab-new":
     // A local file wins over a same-named host, the way a shell user would expect.

@@ -498,6 +498,35 @@ public enum PageScripts {
     return JSON.stringify({ x: r.x + el.clientLeft + parseFloat(style.paddingLeft), y: r.y + el.clientTop + parseFloat(style.paddingTop) });
     """
 
+    /// Every link with an address, through open shadow roots and same-origin frames: agents' evals read them by hand
+    /// (1,179 of 3,091), since markdown keeps only an article's. Hidden ones count (a closed menu's), one per address
+    /// with the first name found, `javascript:` ones don't.
+    public static let links = find + """
+    const root = target ? find(target) : document;
+    let re = null;
+    try { re = filter ? new RegExp(filter, 'i') : null; } catch (e) { throw new Error(`--filter is not a regular expression: ${e.message}`); }
+    const named = new Map();
+    // An SVG link's href is an object holding the address as written, older ones' in xlink:href.
+    const addressOf = (el) => {
+      if (el === document || !el.matches('a[*|href], area[href]')) return '';
+      if (typeof el.href === 'string') return el.href;
+      try { return new URL(el.href.baseVal, el.baseURI).href; } catch { return ''; }
+    };
+    // all() opens the shadow roots and frames below a root, not the root's own.
+    const roots = [root];
+    if (root.shadowRoot) roots.push(root.shadowRoot);
+    try { if (root.contentDocument) roots.push(root.contentDocument); } catch {}
+    for (const el of [root, ...roots.flatMap(r => [...all(r)])]) {
+      const href = addressOf(el);
+      if (!href || /^javascript:/i.test(href)) continue;
+      // A hidden link's shown text is empty (a collapsed contents list): its text content names it then.
+      const name = nameOf(el, 'link') || clean(el.textContent);
+      if (!named.get(href)) named.set(href, name);
+    }
+    const links = [...named].filter(([href, name]) => !re || re.test(name) || re.test(href));
+    return JSON.stringify({ links, total: named.size });
+    """
+
     /// Markdown through Defuddle (loaded into this world first): one element converted whole, or the page's main
     /// content. A page with little article in it (a web app) is converted whole instead.
     public static let text = find + """
