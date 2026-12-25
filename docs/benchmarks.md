@@ -113,3 +113,17 @@ An ad-block update (first launch, then when a list changed, checked every 4 days
 | relaunched, rules only loaded | 37 MB | 38 MB |
 
 An update takes 12 s either way. The helper peaks at 395-580 MB for seconds. Encoding the JSON in slices didn't lower that; lists of 50,000 rules instead of 140,000 halved it, but add two lists every request goes through.
+
+## `text=` targets on nested pages (2026-12-25)
+
+A `text=` target read `innerText` of every element around the match, and an action looks its target up three or four times. Now it reads the innermost ones and settles the rest from those (`matchesOf` in `PageScripts.swift`). The rows page above inside N plain divs, `text=row <last>`, `AGWEB_INSTANT=1`, median of 10 (3 at 150,000):
+
+| elements / wrappers | one lookup | click | hover | wait, text there |
+|---|---|---|---|---|
+| 5,000 / 15 | 24 → 2 ms | 274 → 177 ms | 77 → 15 ms | 26 → 6 ms |
+| 54,000 / none | 39 → 7 ms | 352 → 218 ms | 148 → 50 ms | 46 → 16 ms |
+| 54,000 / 15 | 364 → 16 ms | 1634 → 260 ms | 1104 → 71 ms | 360 → 28 ms |
+| 54,000 / 30 | 682 → 25 ms | 3090 → 298 ms | 2177 → 104 ms | 696 → 36 ms |
+| 150,000 / 15 | 1018 → 53 ms | 4260 → 451 ms | 3125 → 222 ms | 1034 → 64 ms |
+
+A click by CSS takes 163 ms on the same page. A page where 20,000 flat paragraphs all match is the worst case: 40 → 45 ms a lookup.

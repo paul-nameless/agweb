@@ -424,6 +424,15 @@ check '"Do not cancel order"' -w loc eval 'window.co'
 check "Page" -w loc eval "() => { const b = document.createElement('button'); b.className = 'co'; b.textContent = 'Cancel order'; document.body.append(b) }"
 fails 'matches 3 elements' -w loc click 'role=button[name="cancel order"]'
 check "Page" -w loc eval "() => document.querySelectorAll('.co').forEach(b => b.remove())"
+# text= names the innermost shown element holding it: in wrappers, beside a hidden copy and a script, across children.
+# A list box's group isn't in the text of the div around it, so with a "Held" of its own the div matches too.
+check "Page" -w loc eval "() => document.body.insertAdjacentHTML('afterbegin', '<section id=tx><div>Deep <div style=display:contents><p id=t1>Deep save</p></div><p hidden>Deep save</p><script type=text/plain>Deep save</script></div><p id=t2>Sa<b>v</b>ed <i>twice</i></p><div>Held <p><select size=2><optgroup>Held</optgroup></select></p></div></section>')"
+check '^t1$' -w loc --raw eval '(el) => el.id' 'text=deep save'
+check '^t1$' -w loc --raw eval '(el) => el.id' 'text="Deep save"'
+check '^t2$' -w loc --raw eval '(el) => el.id' '#tx >> text=saved twice'
+fails 'matches 2 elements' -w loc click 'text="Held"'
+fails 'no visible element matches' -w loc click 'text="deep save"' --timeout=0
+check "Page" -w loc eval "() => tx.remove()"
 check '^- form' -w loc snapshot '#f'
 lacks 'Press me' -w loc snapshot '#f'
 # CSS compares a URL attribute as written; the miss names the element whose resolved URL matched.
