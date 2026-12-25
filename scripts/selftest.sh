@@ -341,6 +341,12 @@ check 'link "Link 2400" \[ref=' -w lst find "Link 2400"
 check "cut at 2000 lines; find --filename saves every match" -w lst find "Link" --max-results=1500
 check "$dir/found.md" -w lst find "Link" --filename="$dir/found.md"
 grep -q '^2500 lines matching' "$dir/found.md" && grep -q 'link "Link 2500"' "$dir/found.md" || fail "find --filename did not save every match"
+# Another page loading while a big one's text is worked through, off the main thread: the reply still names the page it shows.
+printf '<html><body><script>document.body.innerHTML = "<button>Old one</button>".repeat(60000)</script></body></html>' > "$dir/moving.html"
+check "Page" -w lst goto "http://127.0.0.1:$port/moving.html"
+check "Page" -w lst eval "() => { setTimeout(() => { location.href = 'many.html' }, 100) }"
+out=$("$agweb" -w lst find "Old one" 2>&1)
+case $out in *"URL: "*many.html*"button \"Old one"*) fail "find showed one page and named the next" ;; esac
 # A page too big to look for its article in comes back whole, saying so.
 printf '<html><body>%s</body></html>' "$(for i in $(seq 1 6000); do printf '<p><b>w%d</b> <i>v</i></p>' $i; done)" > "$dir/huge.html"
 check "Page" -w lst goto "http://127.0.0.1:$port/huge.html"

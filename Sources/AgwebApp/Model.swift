@@ -806,9 +806,16 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// Where the tab was when the last command here ended. A different history entry at the next command, or a new
     /// document at another URL in the same entry (`location.replace`), means something else moved the tab: a click in
     /// the window, the page itself. A URL change inside the page (`replaceState`) doesn't count: apps do it all the time.
-    @ObservationIgnored private var seen: (entry: WKBackForwardListItem?, commits: Int, url: URL?)?
+    @ObservationIgnored private var seen: Seen?
+    typealias Seen = (entry: WKBackForwardListItem?, commits: Int, url: URL?)
     @ObservationIgnored private(set) var commits = 0
-    func markSeen() { seen = (webView.backForwardList.currentItem, commits, webView.url) }
+    func markSeen(_ page: Seen? = nil) { seen = page ?? (webView.backForwardList.currentItem, commits, webView.url) }
+    /// The page as it answered with the last tree read. The tree is worked through off the main thread, and another page can
+    /// load meanwhile: it gets none of the tree's refs, and a reply showing the tree still names this one.
+    @ObservationIgnored private(set) var treePage: TreePage?
+    typealias TreePage = (seen: Seen, url: String, title: String)
+    func markTree() { treePage = ((webView.backForwardList.currentItem, commits, webView.url), currentURL, currentTitle) }
+    var showsTreePage: Bool { treePage?.seen.commits == commits }
     var movedSinceSeen: Bool {
         guard let seen, let entry = webView.backForwardList.currentItem else { return false }
         return entry !== seen.entry || (commits != seen.commits && webView.url != seen.url)
@@ -1677,7 +1684,9 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
     /// Runs a function body; the body must return a string. It runs in `frame`, else in the frame of the `target`
     /// argument's ref, else in the page.
     /// `timeout`: a script sent to a page as it is replaced can get no answer at all; polls use a short one.
-    func call(_ body: String, _ arguments: [String: Any] = [:], world: WKContentWorld? = nil, frame: Frame? = nil, timeout: Double = 30) async throws -> String {
+    /// `answered` runs as the answer comes in: by the time this returns, the next page may have committed.
+    func call(_ body: String, _ arguments: [String: Any] = [:], world: WKContentWorld? = nil, frame: Frame? = nil, timeout: Double = 30,
+              answered: (@MainActor () -> Void)? = nil) async throws -> String {
         let world = world ?? Tab.agentWorld
         // A container ref inside a cross-origin frame: the script would run in the page, which can't see it.
         if frame == nil, let scoped = ["target", "from", "to"].lazy.compactMap({ arguments[$0] as? String }).first(where: { PageScripts.scopeRef($0).map { self.frameRefs[$0] != nil } ?? false }),
@@ -1694,7 +1703,7 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
                 guard let tab = self, !tab.closed else { return pending.resume(.failure(Failure("the tab was closed"))) }
                 tab.pendingCalls[ObjectIdentifier(pending)] = pending
                 webView.callAsyncJavaScript(body, arguments: arguments, in: info, in: world) { [weak self] result in
-                    MainActor.assumeIsolated { _ = self?.pendingCalls.removeValue(forKey: ObjectIdentifier(pending)) }
+                    MainActor.assumeIsolated { _ = self?.pendingCalls.removeValue(forKey: ObjectIdentifier(pending)); answered?() }
                     switch result {
                     case .success(let value): pending.resume(.success(value as? String ?? "\(value)"))
                     case .failure where MainActor.assumeIsolated({ self?.closed != false }):
