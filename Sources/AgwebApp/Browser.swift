@@ -2179,7 +2179,7 @@ final class Browser {
     }
 
     /// Press on `source`, move to `target` with the button held, release. An HTML5-draggable source would make
-    /// WebKit start an AppKit drag session, which tracks the person's real mouse, so those get DOM drag events.
+    /// WebKit ask for an AppKit drag session, which PageWebView refuses an agent, so those get DOM drag events.
     private func drag(_ tab: Tab, from source: String, to target: String, instant: Bool) async throws {
         if try await tab.call(PageScripts.isDraggable, ["target": source]) == "true" {
             guard tab.frameRefs[source] === tab.frameRefs[target] else { throw Failure("\(source) is HTML5-draggable and \(target) is in another frame; drag within one frame") }
@@ -2208,6 +2208,8 @@ final class Browser {
             if pause > 0 { try await Task.sleep(for: .seconds(pause)) }
         }
         if !instant { try await Task.sleep(for: .seconds(tab.motion.jitter(0.1, 0.03))) }
+        // A system drag the page asks for is refused, with its dragend, only while the press is on (PageWebView).
+        await tab.mouseEventsDelivered()
         try NativeInput.button(tab.webView, down: false, at: to, viewportHeight: end.viewport.height, held: tab.held)
         }
     }

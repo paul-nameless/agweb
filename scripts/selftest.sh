@@ -793,6 +793,18 @@ check "Page" -w drag drag '#rng' '#lane'
 check 'true' -w drag eval "() => +rng.value > 50"
 check "HTML5-draggable" -w drag drag '#card' '#lane'
 check '"card"' -w drag eval 'dropped'
+# A press on something draggable, then moves: WebKit asks for a macOS drag, which would wait for the person's mouse for good.
+at=$("$agweb" -w drag --raw eval "() => { window.ended = 0; addEventListener('dragend', () => ended++, true); const r = document.querySelector('#card').getBoundingClientRect(); return Math.round(r.x + r.width / 2) + ' ' + Math.round(r.y + r.height / 2) }")
+check "Page" -w drag mousemove ${at% *} ${at#* } --instant
+check "Page" -w drag mousedown
+# The request comes from the page's process, so either move or the mouseup reports it.
+{ for dx in 30 60 90; do "$agweb" -w drag mousemove $((${at% *} + dx)) ${at#* } --instant; done; "$agweb" -w drag mouseup; } > "$dir/dragged.txt" 2>&1
+grep -q "system drag.*cancelled" "$dir/dragged.txt" && echo "ok    an agent's drag starts no macOS drag" || fail "an agent's mousedown and mousemove on a draggable: $(cat "$dir/dragged.txt")"
+check '^1$' -w drag eval 'ended'
+# The same from drag, on text inside a link, which it takes for no draggable; the page still hears that it ended.
+check "Page" -w drag eval "() => { document.body.insertAdjacentHTML('afterbegin', '<a id=dlink href=\"#dl\"><span id=dspan>text in a link</span></a>') }"
+check "system drag.*cancelled" -w drag drag '#dspan' '#lane' --instant
+check '^2$' -w drag eval "() => { dlink.remove(); return ended }"
 check "Page" -w drag eval "() => scrollTo(0, 0)"
 check "Page" -w drag mousewheel 0 400
 check 'true' -w drag eval "() => scrollY > 300"

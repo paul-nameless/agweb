@@ -68,7 +68,10 @@ enum NativeInput {
         switch button {
         case .left:
             let event = try mouse(down ? .leftMouseDown : .leftMouseUp, webView, cssPoint, viewportHeight, clickCount: clickCount, held: held)
-            if down { webView.mouseDown(with: event) } else { webView.mouseUp(with: event) }
+            if down {
+                (webView as? PageWebView)?.pressed(event)
+                webView.mouseDown(with: event)
+            } else { webView.mouseUp(with: event) }
         case .right:
             let event = try mouse(down ? .rightMouseDown : .rightMouseUp, webView, cssPoint, viewportHeight, clickCount: clickCount, held: held)
             if down { webView.rightMouseDown(with: event) } else { webView.rightMouseUp(with: event) }
@@ -245,4 +248,56 @@ enum NativeInput {
         let typed = modifiers.contains(.shift) ? String(char).uppercased() : String(char)
         return (key.code, typed, String(key.base), modifiers)
     }
+}
+
+/// A page's web view, which never starts a macOS drag for an agent's press. WebKit starts one when a press on a link, an
+/// image, selected text or a draggable element moves, and AppKit then runs it until the person's real mouse button comes
+/// up. An agent's never does: agweb's main thread stayed in that drag, with every workspace, under a see-through window
+/// over all displays that kept the person from using the Dock.
+final class PageWebView: WKWebView {
+    /// The last left presses an agent made here; WebKit hands AppKit the last press with a drag. A few, as a frame's drag
+    /// can reach AppKit after the next press.
+    private var agentPresses: [NSEvent] = []
+    var onDragRefused: (() -> Void)?
+
+    func pressed(_ event: NSEvent) { agentPresses = agentPresses.suffix(3) + [event] }
+
+    /// Whether a drag beginning with `event` is an agent's. None: its button is up already, so nothing would end the drag.
+    private func refuses(_ event: NSEvent?) -> Bool {
+        guard event == nil || agentPresses.contains(where: { $0 === event }) else { return false }
+        onDragRefused?()
+        return true
+    }
+
+    override func beginDraggingSession(with items: [NSDraggingItem], event: NSEvent, source: any NSDraggingSource) -> NSDraggingSession {
+        guard refuses(event) else { return super.beginDraggingSession(with: items, event: event, source: source) }
+        let session = NSDraggingSession()
+        let at = window?.convertPoint(toScreen: event.locationInWindow) ?? .zero
+        // The page's dragend. Later: WebKit first has to note that the drag started.
+        DispatchQueue.main.async { source.draggingSession?(session, endedAt: at, operation: []) }
+        return session
+    }
+
+    /// WebKit before macOS 27 starts all but attachment drags through this deprecated method, which Swift can neither
+    /// call nor override.
+    static let refuseOldDrags: Void = {
+        let selector = NSSelectorFromString("dragImage:at:offset:event:pasteboard:source:slideBack:")
+        guard let method = class_getInstanceMethod(PageWebView.self, selector) else { return }
+        typealias Drag = @convention(c) (AnyObject, Selector, AnyObject?, NSPoint, NSSize, NSEvent?, AnyObject?, AnyObject?, ObjCBool) -> Void
+        let inherited = unsafeBitCast(method_getImplementation(method), to: Drag.self)
+        let block: @convention(block) (PageWebView, AnyObject?, NSPoint, NSSize, NSEvent?, AnyObject?, AnyObject?, ObjCBool) -> Void = {
+            view, image, point, offset, event, pasteboard, source, slideBack in
+            guard MainActor.assumeIsolated({ view.refuses(event) }) else {
+                return inherited(view, selector, image, point, offset, event, pasteboard, source, slideBack)
+            }
+            let at = MainActor.assumeIsolated { view.window?.convertPoint(toScreen: event?.locationInWindow ?? .zero) ?? .zero }
+            DispatchQueue.main.async {
+                let ended = NSSelectorFromString("draggedImage:endedAt:operation:")
+                guard view.responds(to: ended) else { return }
+                typealias Ended = @convention(c) (AnyObject, Selector, AnyObject?, NSPoint, UInt) -> Void
+                unsafeBitCast(view.method(for: ended), to: Ended.self)(view, ended, image, at, 0)
+            }
+        }
+        class_addMethod(PageWebView.self, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method))
+    }()
 }

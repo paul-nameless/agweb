@@ -889,8 +889,12 @@ final class Tab: NSObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKD
         self.workspace = workspace
         self.browser = browser
         self.opener = opener
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        PageWebView.refuseOldDrags
+        webView = PageWebView(frame: .zero, configuration: configuration)
         super.init()
+        (webView as? PageWebView)?.onDragRefused = { [weak self] in
+            self?.events.append("the press began a system drag (of a link, an image, selected text or a draggable element), which would follow the person's mouse, so it was cancelled and the page sees no more moves of this press. For an HTML5 drop: agweb drag <the link or draggable element itself> <to>")
+        }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.isInspectable = true

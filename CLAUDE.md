@@ -61,7 +61,7 @@ Comments carry what the code can't say: why it is this way, a constraint, a meas
 
 - No CDP: Playwright and extensions can't attach; no `run-code` or tracing. Cross-origin frames are reached through WebKit's private frame tree (`Tab.subframes`): only by their refs, not CSS, role or text targets.
 - `requests` and `route` see documents, fetch and XHR from a page hook (64 KB bodies), not images or scripts; no `--remove-header`. `state-save` reads localStorage only from origins open in the workspace.
-- HTML5 draggables get DOM drag events: a native drag would follow the person's real mouse.
+- HTML5 draggables get DOM drag events: a native drag would follow the person's real mouse. One a page starts from an agent's own `mousedown` and `mousemove` (a link, an image, selected text) is cancelled (`PageWebView`, Input.swift): it held the main thread, and a see-through window over every display, until the person clicked.
 - `document.hasFocus()` is false, since the window is never key while agents work. The window reports key to WebKit only while the app is in the background (WebKit drops mouse moves otherwise), so pages also react to the person's pointer over it.
 - A closed, minimized or hidden window pauses pages; screenshots still work (takeSnapshot paints a hidden page), though animations and lazy images wait, and recordings get no frames until `agweb show`. Agents' `open` and `dashboard` bring back only a closed window, never one the person minimized or hid.
 - macOS 15 runs agweb, but a page's copy from inside a frame is refused and the secure input WebKit leaves on in the background isn't released (probably WebKit SPI missing there); CI's selftest skips those checks there.
