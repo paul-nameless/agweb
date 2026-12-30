@@ -723,8 +723,8 @@ public enum PageScripts {
     return JSON.stringify({ page, hidden: scroller ? scroller.scrollHeight - scroller.clientHeight : 0, scrollerHeight: scroller?.clientHeight ?? 0 });
     """
 
-    /// Two frames for layout and paint to catch up after a resize or scroll. A page in a minimized or hidden window draws
-    /// no frames (and may go hidden mid-shot), so a timer ends the wait: 100 ms when hidden, as takeSnapshot lays the page
+    /// Two frames for layout and paint to catch up after a resize or scroll. A page that is hidden (in a put-away window,
+    /// outside `Browser.whileDrawing`), or goes hidden mid-shot, draws no frames, so a timer ends the wait: 100 ms when hidden, as takeSnapshot lays the page
     /// out and paints it anyway, otherwise 1 s.
     public static let twoFrames = "await new Promise(r => { requestAnimationFrame(() => requestAnimationFrame(r)); setTimeout(r, document.hidden ? 100 : 1000); });"
 

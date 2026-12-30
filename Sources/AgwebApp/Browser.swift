@@ -1161,7 +1161,9 @@ final class Browser {
         case "screenshot":
             let path = try options["filename"] ?? { throw Failure("missing --filename") }()
             let fullResolution = options["full-resolution"] != nil
-            let (image, shotNote) = try await screenshot(tab, target: args.first, fullPage: options["full-page"] != nil, fullResolution: fullResolution)
+            let (image, shotNote) = try await whileDrawing(tab) {
+                try await self.screenshot(tab, target: args.first, fullPage: options["full-page"] != nil, fullResolution: fullResolution)
+            }
             let jpeg = ["jpg", "jpeg"].contains(URL(fileURLWithPath: path).pathExtension.lowercased())
             guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { throw Failure("could not encode screenshot") }
             // One pixel per CSS pixel opens at its size at 72 dpi; a full-resolution shot is tagged at the screen's density,
@@ -1319,7 +1321,7 @@ final class Browser {
     /// The keyboard goes back to whoever had it, unless that left the window or was hidden meanwhile (the find bar
     /// closed). The person's own click or key meanwhile already took it (AgentWindow), so it is not the tab's to give.
     private func handBack(to previous: NSResponder) {
-        (mainWindow.window as? AgentWindow)?.keyboardHolder = nil
+        mainWindow.window.keyboardHolder = nil
         if let view = previous as? NSView, view.window !== mainWindow.window || view.isHiddenOrHasHiddenAncestor { return }
         mainWindow.window.makeFirstResponder(previous)
     }
@@ -1346,9 +1348,9 @@ final class Browser {
     private func withKeyboard(_ tab: Tab, _ body: () async throws -> Void) async throws {
         while keyboardBusy { await withCheckedContinuation { keyboardWaiters.append($0) } }
         keyboardBusy = true
-        (mainWindow.window as? AgentWindow)?.keyboardHolder = tab.webView
+        mainWindow.window.keyboardHolder = tab.webView
         defer {
-            (mainWindow.window as? AgentWindow)?.keyboardHolder = nil
+            mainWindow.window.keyboardHolder = nil
             keyboardBusy = false
             if !keyboardWaiters.isEmpty { keyboardWaiters.removeFirst().resume() }
         }
@@ -2429,8 +2431,8 @@ final class Browser {
         var page = "- URL: \(tab.currentURL)\n- Title: \(tab.currentTitle)"
         if let note { page += "\n- Note: \(note)" }
         if windowHidden {
-            page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (animations and lazy loading wait), screenshots still work (agweb show brings it back if they want to see it)"
-                : "the window is closed; pages are frozen between commands, screenshots still work (agweb show)")
+            page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (animations and lazy loading wait), but a screenshot runs the page for a second first (agweb show brings the window back if they want to see it)"
+                : "the window is closed; pages are frozen (animations and lazy loading wait), but a screenshot runs the page for a second first (agweb show)")
         }
         if tab.unreadErrors > 0 {
             page += "\n- Console: \(tab.unreadErrors) new error\(tab.unreadErrors == 1 ? "" : "s") (agweb console error)"

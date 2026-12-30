@@ -9,7 +9,7 @@ import WebKit
 /// shown to WebKit is Visibility.swift's business.
 @MainActor
 final class MainWindow: NSObject, NSWindowDelegate {
-    let window: NSWindow
+    let window: AgentWindow
     let model: BrowserModel
     let urlField = AddressField()
     let container = NSView()
@@ -79,8 +79,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
         window.setContentSize(NSSize(width: 1280, height: 820))
         window.center()
         super.init()
-        (window as? AgentWindow)?.onSideButton = { [weak self] forward in forward ? self?.goForward(nil) : self?.goBack(nil) }
-        (window as? AgentWindow)?.onPersonInput = { [weak model] webView, event in
+        window.onSideButton = { [weak self] forward in forward ? self?.goForward(nil) : self?.goBack(nil) }
+        window.onPersonInput = { [weak model] webView, event in
             guard let model, let tab = model.workspaces.lazy.flatMap(\.tabs).first(where: { $0.webView === webView }) else { return }
             tab.personInputAt = Date()
             tab.markUsed()
@@ -106,7 +106,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
             return MainActor.assumeIsolated {
                 guard let self else { return false }
                 // The person's: past an agent holding the keyboard, as in sendEvent.
-                return (self.window as? AgentWindow)?.asPerson(seen) { self.paletteKey(seen) } ?? self.paletteKey(seen)
+                return self.window.asPerson(seen) { self.paletteKey(seen) }
             } ? nil : event
         }
         // A little wider than its minimum to start with; the person's drag sets it after.
@@ -170,8 +170,8 @@ final class MainWindow: NSObject, NSWindowDelegate {
     func windowDidResize(_ notification: Notification) { saveFrame() }
 
     /// Closed (ordered out), minimized or hidden windows don't draw: a window shot gets nothing and recordings pause. A
-    /// page's screenshot still works, since takeSnapshot paints a hidden page itself.
-    static func isRendering(_ window: NSWindow) -> Bool { window.isVisible && !window.isMiniaturized }
+    /// page's screenshot still works: takeSnapshot paints a hidden page itself, and `Browser.whileDrawing` runs it first.
+    static func isRendering(_ window: NSWindow) -> Bool { ((window as? AgentWindow)?.isOnScreen ?? window.isVisible) && !window.isMiniaturized }
     /// Why pages aren't rendering and what to do: a window the person minimized or hid is theirs to bring back.
     static func notRendering(_ window: NSWindow) -> String {
         putAway(window) ? "the person minimized or hid the window, so pages are not rendering; ask them to bring it back, or run agweb show if they want it shown"
@@ -184,7 +184,7 @@ final class MainWindow: NSObject, NSWindowDelegate {
     /// or activating anything. One the person minimized, or hid with the app, stays so: ordering it in brings it
     /// back. Unless `evenIfPutAway`, for an agent asking for their view (show, ask).
     func showQuietly(evenIfPutAway: Bool = false) {
-        guard !window.isVisible, evenIfPutAway || !Self.putAway(window) else { return }
+        guard !window.isOnScreen, evenIfPutAway || !Self.putAway(window) else { return }
         window.orderBack(nil)
     }
 
@@ -794,6 +794,12 @@ private struct KeyBar: View {
 /// turns on secure input for a focused password field, which `Browser.releaseSecureInput` undoes.
 final class AgentWindow: NSWindow {
     override var isKeyWindow: Bool { super.isKeyWindow || !NSApp.isActive }
+
+    /// Above 0 while `Browser.whileDrawing` has WebKit read whether a tab can be seen: a put-away window then says it is.
+    /// agweb's own checks ask `isOnScreen`: with `isVisible`, a second tab's shot meanwhile took the window for shown.
+    var claimsVisible = 0
+    override var isVisible: Bool { claimsVisible > 0 || super.isVisible }
+    var isOnScreen: Bool { super.isVisible }
 
     /// While an agent's key or mouse press holds the keyboard (Browser.withKeyboard), another tab's page may not take
     /// it (WebKit asks for a page's focus() or a press into a field): WebKit would reset the agent's rich-editor caret

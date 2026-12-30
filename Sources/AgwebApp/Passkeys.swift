@@ -332,7 +332,7 @@ final class Passkeys: NSObject, WKScriptMessageHandlerWithReply {
             let (prepared, byPerson) = try prepare(message, tab)
             guard byPerson && !prepared.key else { return run(prepared, byPerson: byPerson) }
             // An agent's request needs no prompt; the person sees what agweb's passkey is before it's made or used.
-            guard let window = browser?.mainWindow.window, window.isVisible, window.attachedSheet == nil else {
+            guard let window = browser?.mainWindow.window, window.isOnScreen, window.attachedSheet == nil else {
                 throw Refusal("NotAllowedError", "another question is open in the window")
             }
             tab.events.append("the person was asked to confirm a passkey request (their own click in the tab)")

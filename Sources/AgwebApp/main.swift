@@ -92,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // come forward, checked again when the answer arrives.
         func present(_ alert: NSAlert, _ handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
             if window.isMiniaturized { window.deminiaturize(nil) }
-            if !window.isVisible { window.makeKeyAndOrderFront(nil) }
+            if !window.isOnScreen { window.makeKeyAndOrderFront(nil) }
             alert.beginSheetModal(for: window, completionHandler: handler)
         }
         func tell(_ title: String, _ text: String) {

@@ -56,6 +56,26 @@ extension Browser {
         await tab.settle()
     }
 
+    /// Runs `body` with the tab drawing even in a closed, minimized or hidden window, which stays as it is. A page gets no
+    /// frames there, so whatever fades in stayed at opacity 0 in a screenshot. Finishing its animations by script wasn't
+    /// enough: Vue's <Transition> and fades by requestAnimationFrame wait for a frame before there is one to finish. So
+    /// the page runs for a second first, as if the window showed (it sees a visibilitychange each way); a longer
+    /// animation is pictured partway, and one that ends by itself (a toast) isn't rushed. Not `settle` after it: a page that
+    /// never finishes loading would hold each shot for up to 20 s. Nor during a drag: some pages cancel it on a visibilitychange.
+    func whileDrawing<T>(_ tab: Tab, _ body: () async throws -> T) async throws -> T {
+        let window = mainWindow.window
+        guard !MainWindow.isRendering(window), tab.held.button == nil else { return try await body() }
+        // WebKit keeps the window's answer until something makes it ask again (a Space switch does, and freezes the page
+        // early). Called directly, as hiding the view for real would take the focus from its field.
+        window.claimsVisible += 1
+        tab.webView.viewDidUnhide()
+        await tab.activityStateApplied()
+        window.claimsVisible -= 1
+        defer { tab.webView.viewDidHide() }
+        try await Task.sleep(for: .seconds(1))
+        return try await body()
+    }
+
     private func setHidden(_ tab: Tab, _ hidden: Bool) {
         guard mainWindow.isHidden(tab.webView) != hidden else { return }
         let window = mainWindow.window
