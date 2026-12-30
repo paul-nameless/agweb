@@ -1208,7 +1208,9 @@ final class Browser {
             try await Task.sleep(for: .milliseconds(100))
         case "pdf":
             let path = try options["filename"] ?? { throw Failure("missing --filename") }()
-            try await pdf(tab, to: URL(fileURLWithPath: path), singlePage: options["single-page"] != nil, paper: options["format"])
+            try await whileDrawing(tab) {
+                try await self.pdf(tab, to: URL(fileURLWithPath: path), singlePage: options["single-page"] != nil, paper: options["format"])
+            }
             return [Section("PDF", path)] + describe(tab)
         case "resize":
             guard let width = Int(try arg(0, "w")), let height = Int(try arg(1, "h")), (100...8192).contains(width), (100...8192).contains(height) else {
@@ -2431,8 +2433,8 @@ final class Browser {
         var page = "- URL: \(tab.currentURL)\n- Title: \(tab.currentTitle)"
         if let note { page += "\n- Note: \(note)" }
         if windowHidden {
-            page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (animations and lazy loading wait), but a screenshot runs the page for a second first (agweb show brings the window back if they want to see it)"
-                : "the window is closed; pages are frozen (animations and lazy loading wait), but a screenshot runs the page for a second first (agweb show)")
+            page += "\n- Note: " + (MainWindow.putAway(mainWindow.window) ? "the person minimized or hid the window; pages are frozen (animations and lazy loading wait), but a screenshot or PDF runs the page for a second first (agweb show brings the window back if they want to see it)"
+                : "the window is closed; pages are frozen (animations and lazy loading wait), but a screenshot or PDF runs the page for a second first (agweb show)")
         }
         if tab.unreadErrors > 0 {
             page += "\n- Console: \(tab.unreadErrors) new error\(tab.unreadErrors == 1 ? "" : "s") (agweb console error)"

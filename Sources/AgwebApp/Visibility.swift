@@ -57,7 +57,7 @@ extension Browser {
     }
 
     /// Runs `body` with the tab drawing even in a closed, minimized or hidden window, which stays as it is. A page gets no
-    /// frames there, so whatever fades in stayed at opacity 0 in a screenshot. Finishing its animations by script wasn't
+    /// frames there, so whatever fades in stayed at opacity 0 in a screenshot or PDF. Finishing its animations by script wasn't
     /// enough: Vue's <Transition> and fades by requestAnimationFrame wait for a frame before there is one to finish. So
     /// the page runs for a second first, as if the window showed (it sees a visibilitychange each way); a longer
     /// animation is pictured partway, and one that ends by itself (a toast) isn't rushed. Not `settle` after it: a page that

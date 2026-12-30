@@ -1746,17 +1746,22 @@ check "index.html?again" -w beta tab-list
 check 'button "Press me"' -w beta snapshot
 # Cleared (a logout) is saved too, so the next restart doesn't log back in.
 check "Page" -w beta eval "() => { sessionStorage.clear() }"
-# A page in a hidden window gets no frames, so what fades in stayed blank in a screenshot. Hidden here, just before the
+# A page in a hidden window gets no frames, so what fades in stayed blank in a screenshot or PDF. Hidden here, just before the
 # quit, so its window never has to come back up. One shot per workspace at once: they share the window.
-printf '<!doctype html><style>body { margin: 0; background: #fff } div { height: 100px; background: #f00 } #css { animation: f .3s both } #gone { opacity: 0 } @keyframes f { from { opacity: 0 } }</style><div id="css"></div><div id="raf" style="opacity: 0"></div><div id="gone"></div><script>let start; const step = t => { start ??= t; raf.style.opacity = Math.min(1, (t - start) / 300); if (t - start < 300) requestAnimationFrame(step) }; requestAnimationFrame(step)</script>' > "$dir/fade.html"
+printf '<!doctype html><style>body { margin: 0; background: #fff } div { width: 300px; height: 100px; background: #f00; print-color-adjust: exact; -webkit-print-color-adjust: exact } #css { animation: f .3s both } #gone { opacity: 0 } @keyframes f { from { opacity: 0 } }</style><div id="css"></div><div id="raf" style="opacity: 0"></div><div id="gone"></div><script>let start; const step = t => { start ??= t; raf.style.opacity = Math.min(1, (t - start) / 300); if (t - start < 300) requestAnimationFrame(step) }; requestAnimationFrame(step)</script>' > "$dir/fade.html"
 osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($(/usr/sbin/lsof -t "$AGWEB_ROOT/agweb.sock.lock" | head -1)).hide" >/dev/null
 sleep 1
 for w in fade1 fade2 fade3; do
     { "$agweb" -w $w open "http://127.0.0.1:$port/fade.html" >/dev/null && "$agweb" -w $w screenshot --filename="$dir/$w.png"; } >"$dir/$w.txt" 2>&1 &
     eval "$w=\$!"
 done
-wait $fade1 $fade2 $fade3
-ours && fail "a screenshot in a hidden window brought agweb to the front"
+for w in fade4 fade5; do
+    single=; [ $w = fade5 ] && single=--single-page
+    { "$agweb" -w $w open "http://127.0.0.1:$port/fade.html" >/dev/null && "$agweb" -w $w pdf $single --filename="$dir/$w.pdf"; } >"$dir/$w.txt" 2>&1 &
+    eval "$w=\$!"
+done
+wait $fade1 $fade2 $fade3 $fade4 $fade5
+ours && fail "a screenshot or PDF in a hidden window brought agweb to the front"
 for w in fade1 fade2 fade3; do
     grep -q "pages are frozen" "$dir/$w.txt" || fail "the window was not hidden for $w's screenshot: $(cat "$dir/$w.txt")"
     sips -s format bmp "$dir/$w.png" --out "$dir/$w.bmp" >/dev/null 2>&1
@@ -1768,6 +1773,23 @@ start, width, height, size = word(10), word(18), word(22), d[28] // 8
 row = (width * size + 3) // 4 * 4
 green = lambda y: d[start + (y if height < 0 else height - 1 - y) * row + 50 * size + 1]
 sys.exit(0 if green(50) < 60 and green(150) < 60 and green(250) > 200 else 1)
+PIXELS
+    "$agweb" -w $w close >/dev/null 2>&1
+done
+# A PDF scales the page: the two red boxes, 300x200 together, keep their shape (300x100 with one blank).
+for w in fade4 fade5; do
+    grep -q "pages are frozen" "$dir/$w.txt" || fail "the window was not hidden for $w's PDF: $(cat "$dir/$w.txt")"
+    sips -s format bmp "$dir/$w.pdf" --out "$dir/$w.bmp" >/dev/null 2>&1
+    /usr/bin/python3 - "$dir/$w.bmp" <<'PIXELS' || fail "$w: a hidden window's PDF shows a fade-in blank, or an element hidden on purpose"
+import sys
+d = open(sys.argv[1], "rb").read()
+word = lambda at: int.from_bytes(d[at:at + 4], "little", signed=True)
+start, width, height, size = word(10), word(18), abs(word(22)), d[28] // 8
+row = (width * size + 3) // 4 * 4
+red = [(x, y) for y in range(height) for x in range(width) for p in [start + y * row + x * size] if d[p + 2] > 200 and d[p] < 80 and d[p + 1] < 80]
+if not red: sys.exit(1)
+wide, high = (max(v) - min(v) + 1 for v in zip(*red))
+sys.exit(0 if abs(high / wide - 2 / 3) < 0.05 else 1)
 PIXELS
     "$agweb" -w $w close >/dev/null 2>&1
 done
